@@ -1,0 +1,43 @@
+name: Something is faster
+description: The README says "the fastest until proven otherwise". Here is the proof otherwise.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Nice. The quickest way to settle it is a PR that adds the contender to
+        `race/contenders.rs`. `cargo test -p lake_race` then checks that it
+        hands out the same values as everybody else. An issue is fine too.
+  - type: input
+    id: what
+    attributes:
+      label: What is faster
+      description: A crate, a function, an algorithm, a trick.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Faster at
+      multiple: true
+      options:
+        - plain values (u8, u64, structs)
+        - strings
+        - slices
+        - linked structures
+        - building a response
+        - something not in the race yet
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Numbers
+      description: Output of `cargo bench -p lake_race` or of your own benchmark, and the CPU it ran on.
+      render: text
+  - type: checkboxes
+    id: same
+    attributes:
+      label: Fair race
+      options:
+        - label: It hands out the same values as lake for the same work

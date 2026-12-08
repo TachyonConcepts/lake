@@ -1,9 +1,74 @@
-#![allow(unsafe_op_in_unsafe_fn)]
-pub mod lake;
-pub mod small_lake;
+//! A memory lake: a block of memory you allocate from by moving a pointer,
+//! and empty all at once. As fast as I could make it.
+//!
+//! ```
+//! use lake::Lake;
+//!
+//! let mut lake = Lake::new(1 << 20);
+//! for request in 0..3 {
+//!     let id = lake.alloc(request);
+//!     let path = lake.alloc_str("/api/users");
+//!     let mut body = lake.droplet();
+//!     body.push_str("{\"id\":");
+//!     body.write_u64(*id);
+//!     body.push(b'}');
+//!     assert!(path.starts_with("/api"));
+//!     assert!(body.finish().starts_with(b"{\"id\":"));
+//!     lake.reset(); // one store, and the lake is empty again
+//! }
+//! ```
+//!
+//! - [`Lake`] owns its memory, [`LakeView`] borrows it: a stack buffer, or a
+//!   piece of a lake split off with [`Lake::split`].
+//! - [`Droplet`] is bytes growing in place at the top of a lake.
+//! - [`SmallLake`] is a fixed buffer inside its owner, for building
+//!   responses without the heap.
+//! - [`with_lake`] is a lake per thread, emptied for every call.
+//! - [`Lake::snapshot`], [`Lake::rewind`] and [`Lake::scope`] take back
+//!   what was allocated since some point.
+//!
+//! Every allocation borrows the lake and emptying it takes `&mut`, so the
+//! compiler rules out use after reset. That check is free at run time,
+//! which is what lets everything else be a few instructions long.
 
-pub use lake::lake::*;
-pub use lake::lake::lake::Lake;
-pub use lake::droplet::{droplet, droplet_dyn};
-pub use lake::droplet::DropletBase;
-pub use lake::utils;
+//!
+//! # Features
+//!
+//! - `std` (default): [`with_lake`], and `std::io::Write` for the writers.
+//! - `alloc`: [`Lake`], which takes its memory from the global allocator.
+//!
+//! Without both the crate is `no_std` and allocates nothing itself:
+//! [`LakeView`] runs over a buffer you give it, [`SmallLake`] over its own.
+
+#![no_std]
+#![warn(missing_docs)]
+
+#[cfg(feature = "alloc")]
+extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
+
+mod bed;
+mod droplet;
+mod fbc;
+mod lake;
+mod raw;
+mod small_lake;
+#[cfg(feature = "std")]
+mod thread;
+mod writer;
+
+pub use bed::Full;
+pub use droplet::Droplet;
+#[cfg(feature = "alloc")]
+pub use lake::Lake;
+pub use lake::{LakeView, Snapshot};
+pub use small_lake::SmallLake;
+#[cfg(feature = "std")]
+pub use thread::{DEFAULT_SIZE, thread_lake_init, with_lake};
+
+#[cfg(feature = "alloc")]
+#[doc(hidden)]
+pub mod __private {
+    pub use alloc::boxed::Box;
+}

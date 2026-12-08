@@ -1,100 +1,196 @@
-use std::ops::{Deref, DerefMut};
-use lake::{DropletBase, Lake};
-use lake::droplet::Droplet;
-use lake::lake::droplet::DropletDeserializeExt;
+use core::fmt::Write as _;
+
+use lake::{Full, Lake};
 
 #[test]
-fn test_droplet_basic_usage_and_validation() {
-    let mut lake: Lake<128> = Lake::<128>::new();
-    let mut droplet: Droplet<16, Lake<128>> = lake.alloc::<16>().expect("should allocate droplet");
-
-    assert!(droplet.is_valid());
-    assert_eq!(droplet.len(), 16);
-    droplet.deref_mut().copy_from_slice(&[1u8; 16]);
-    assert_eq!(droplet.deref(), &[1u8; 16]);
+fn grows_in_place() {
+    let lake = Lake::new(1024);
+    lake.alloc(1u8);
+    let before = lake.used();
+    let mut d = lake.droplet();
+    assert!(d.is_empty());
+    d.push_str("HTTP/1.1 200 OK\r\nContent-Length: ");
+    d.write_u64(13);
+    d.push_str("\r\n\r\n");
+    d.write(b"Hello, World!");
+    d.push(b'\n');
+    assert_eq!(d.len(), 53);
+    assert_eq!(lake.used(), before + 53);
+    let start = d.as_bytes().as_ptr();
+    let bytes = d.finish();
+    assert_eq!(bytes.as_ptr(), start);
+    assert_eq!(
+        bytes,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\nHello, World!\n"
+    );
+    assert_eq!(lake.used(), before + 53);
 }
 
 #[test]
-fn test_droplet_as_ptr_and_slice() {
-    let mut lake: Lake<64> = Lake::<64>::new();
-    let mut droplet: Droplet<8, Lake<64>> = lake.alloc::<8>().unwrap();
+fn moves_up_when_something_lands_on_top() {
+    let lake = Lake::new(1024);
+    let mut d = lake.droplet();
+    d.push_str("first half, ");
+    let old = d.as_bytes().as_ptr();
+    let stone = lake.alloc(0xFEED_u64);
+    d.push_str("second half");
+    assert_ne!(d.as_bytes().as_ptr(), old);
+    assert_eq!(*stone, 0xFEED);
+    d.push_str(", and more");
+    assert_eq!(d.finish(), b"first half, second half, and more");
+}
 
-    let ptr: *mut u8 = droplet.d_as_mut_ptr();
-    unsafe {
-        std::ptr::write_bytes(ptr, 42u8, 8);
+#[test]
+fn dropping_on_top_gives_the_bytes_back() {
+    let lake = Lake::new(1024);
+    lake.alloc(1u32);
+    let used = lake.used();
+    {
+        let mut d = lake.droplet();
+        d.push_str("temporary");
+        assert_eq!(lake.used(), used + 9);
     }
+    assert_eq!(lake.used(), used);
 
-    assert_eq!(droplet.d_as_mut_slice(), &[42u8; 8]);
-    assert_eq!(droplet.d_as_ptr(), ptr as *const u8);
+    // Not on top: the bytes stay, nothing else is touched.
+    let mut d = lake.droplet();
+    d.push_str("under a stone");
+    let stone = lake.alloc(7u8);
+    let used = lake.used();
+    drop(d);
+    assert_eq!(lake.used(), used);
+    assert_eq!(*stone, 7);
 }
 
 #[test]
-fn test_droplet_leak_static_access() {
-    let mut lake: Lake<64> = Lake::<64>::new();
-    let droplet: Droplet<4, Lake<64>> = lake.alloc::<4>().unwrap();
-
-    let leaked: &'static [u8; 4] = unsafe { droplet.leak() };
-    assert_eq!(*leaked, [0u8; 4]);
+fn clear_gives_the_bytes_back_too() {
+    let lake = Lake::new(64);
+    let mut d = lake.droplet();
+    d.push_str("0123456789");
+    d.clear();
+    assert!(d.is_empty());
+    assert_eq!(lake.used(), 0);
+    d.push_str("abc");
+    assert_eq!(d.as_bytes(), b"abc");
+    assert_eq!(lake.used(), 3);
 }
 
 #[test]
-fn test_droplet_leak_mut_static_access() {
-    let mut lake: Lake<64> = Lake::<64>::new();
-    let droplet: Droplet<4, Lake<64>> = lake.alloc::<4>().unwrap();
-
-    let leaked: &'static mut [u8; 4] = unsafe { droplet.leak_mut() };
-    leaked[0] = 99;
-    assert_eq!(leaked[0], 99);
-}
-
-#[test]
-fn test_droplet_deserialize_struct() {
-    #[repr(C)]
-    #[derive(Debug, PartialEq, Copy, Clone)]
-    struct Point {
-        x: u16,
-        y: u16,
+fn two_droplets_take_turns() {
+    let lake = Lake::new(1024);
+    let mut a = lake.droplet();
+    let mut b = lake.droplet();
+    for i in 0..10 {
+        a.write_u64(i);
+        b.push(b'a' + i as u8);
     }
-
-    let mut lake: Lake<64> = Lake::<64>::new();
-    let mut droplet: Droplet<4, Lake<64>> = lake.alloc::<4>().unwrap();
-    let buf: &mut [u8; 4] = droplet.deref_mut();
-    buf[..2].copy_from_slice(&1u16.to_le_bytes());
-    buf[2..4].copy_from_slice(&2u16.to_le_bytes());
-
-    let point: Option<&Point> = droplet.deserialize();
-    assert_eq!(point.unwrap(), &Point { x: 1, y: 2 });
+    let b = b.finish();
+    let a = a.finish();
+    assert_eq!(a, b"0123456789");
+    assert_eq!(b, b"abcdefghij");
 }
 
 #[test]
-fn test_droplet_deserialize_slice() {
-    let mut lake = Lake::<64>::new();
-    let mut droplet = lake.alloc::<8>().unwrap();
-    droplet.deref_mut().copy_from_slice(&[1u16, 2u16, 3u16, 4u16].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>());
-
-    let slice: Option<&[u16]> = droplet.deserialize_slice();
-    assert_eq!(slice.unwrap(), &[1, 2, 3, 4]);
+fn full_droplets() {
+    let lake = Lake::new(16);
+    let mut d = lake.droplet();
+    d.push_str("0123456789");
+    assert_eq!(d.remaining(), 6);
+    assert_eq!(d.try_write(b"too long"), Err(Full));
+    assert_eq!(d.as_bytes(), b"0123456789");
+    // Less room than the longest number, enough for these ones.
+    d.write_u64(1234);
+    d.write_i64(-1);
+    assert_eq!(d.remaining(), 0);
+    assert_eq!(d.finish(), b"01234567891234-1");
 }
 
 #[test]
-fn test_droplet_invalid_after_reset() {
-    let mut lake = Lake::<64>::new();
-    let droplet = lake.alloc::<8>().unwrap();
-    assert!(droplet.is_valid());
-    lake.reset(); // generation += 1
-    assert!(!droplet.is_valid());
+#[should_panic(expected = "the lake is full: asked for 3 bytes, 2 left")]
+fn write_panics_when_full() {
+    let lake = Lake::new(10);
+    let mut d = lake.droplet();
+    d.push_str("12345678");
+    d.push_str("abc");
 }
 
 #[test]
-fn test_droplet_get_lake_mut_and_ptr() {
-    let mut lake: Lake<64> = Lake::<64>::new();
-    let droplet: Droplet<8, Lake<64>> = lake.alloc::<8>().unwrap();
+fn moving_up_needs_room_for_both() {
+    let lake = Lake::new(32);
+    let mut d = lake.droplet();
+    d.push_str("0123456789");
+    lake.alloc([0u8; 10]);
+    // 12 left: the 10 bytes and 2 new ones fit, 3 do not.
+    assert_eq!(d.remaining(), 2);
+    assert_eq!(d.try_write(b"abc"), Err(Full));
+    assert_eq!(d.try_write(b"ab"), Ok(()));
+    assert_eq!(d.finish(), b"0123456789ab");
+    assert_eq!(lake.remaining(), 0);
+}
 
-    unsafe {
-        let lake_ptr = droplet.get_lake_ptr();
-        let lake_ref: &mut Lake<64> = &mut *lake_ptr;
+#[test]
+fn a_huge_width_is_just_too_big() {
+    let lake = Lake::new(64);
+    let mut d = lake.droplet();
+    d.push_str("x");
+    lake.alloc(1u8);
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        d.write_u64_padded(1, usize::MAX)
+    }));
+    assert!(r.is_err());
+}
 
-        let _ = lake_ref.alloc::<4>().unwrap();
-        assert_eq!(lake_ref.get_offset(), 8 + 4);
+#[test]
+fn formats_through_fmt_and_io() {
+    let lake = Lake::new(256);
+    let mut d = lake.droplet();
+    write!(d, "{}-{:>4}|{:.2}", 7, "ab", 1.0f64 / 3.0).unwrap();
+    std::io::Write::write_all(&mut d, b" io").unwrap();
+    std::io::Write::flush(&mut d).unwrap();
+    assert_eq!(d.finish_str().unwrap(), "7-  ab|0.33 io");
+
+    let small = Lake::new(4);
+    let mut d = small.droplet();
+    assert!(write!(d, "{}", 123_456).is_err());
+    assert!(std::io::Write::write_all(&mut d, b"12345").is_err());
+}
+
+#[test]
+fn finish_str_checks_utf8() {
+    let lake = Lake::new(64);
+    let mut d = lake.droplet();
+    d.push_str("ok ");
+    d.push(0xFF);
+    assert!(d.finish_str().is_err());
+    let mut d = lake.droplet();
+    d.push_str("ok");
+    assert_eq!(d.finish_str().unwrap(), "ok");
+}
+
+#[test]
+fn bytes_can_be_changed_in_place() {
+    let lake = Lake::new(64);
+    let mut d = lake.droplet();
+    d.push_str("hello");
+    d.as_bytes_mut()[0] = b'j';
+    assert_eq!(d.as_ref(), b"jello");
+    assert_eq!(format!("{d:?}"), "Droplet(\"jello\")");
+    d.push(0xFF);
+    assert_eq!(format!("{d:?}"), "Droplet([106, 101, 108, 108, 111, 255])");
+}
+
+#[test]
+fn droplets_in_a_view() {
+    let mut lake = Lake::new(1024);
+    {
+        let view = lake.split(64);
+        let mut d = view.droplet();
+        for i in 0..10 {
+            d.write_u64(i);
+        }
+        assert_eq!(d.finish(), b"0123456789");
+        assert_eq!(view.used(), 10);
     }
+    lake.reset();
+    assert!(lake.is_empty());
 }

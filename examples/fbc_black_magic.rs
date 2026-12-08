@@ -1,44 +1,37 @@
-use lake::FBC;
-use lake::lake::memory::void::Void;
+// FBC!: a value that lives as long as the program, set up once and shared
+// with every thread.
+//
+// The 0.2 version of this example handed one `&mut Vec` to three threads
+// at once and hoped the gods of undefined behavior would bless the
+// machine. This one needs no blessing: it changes the value while it is
+// still the only owner, then shares it read-only.
+//
+//     cargo run --example fbc_black_magic
+
 use std::thread;
-use std::thread::JoinHandle;
+
+struct Config {
+    greeting: String,
+    workers: usize,
+}
 
 fn main() {
-    // Allocate a vector on the heap with capacity for 100 messages
-    // Wrap it in `Void` to bypass all lifetimes and safety rules — because who needs those anyway?
-    let mut messages: Void<Vec<String>> = FBC!(Vec::with_capacity(100));
+    let config = lake::FBC!(Config {
+        greeting: "👁 I see everything...".to_string(),
+        workers: 1
+    });
+    // Still the only owner: change whatever.
+    config.workers = 3;
+    config
+        .greeting
+        .push_str(" and this buffer lives forever 🔮");
 
-    // Push some initial mystic messages
-    messages.push("👁 I see everything...".to_string());
-    messages.push("🔮 This buffer lives forever".to_string());
-
-    // Log initial buffer contents
-    println!("[Main] Initial: {:?}", *messages);
-
-    // Spawn threads that will all share the same mutable buffer...
-    // Yes, **mutable**, **shared**, **without locks**, and **no Sync**. We live dangerously.
-    let mut handles: Vec<JoinHandle<()>> = Vec::new();
-    for i in 0..3 {
-        // Move the magical `Void<Vec<String>>` into each thread (because why not clone pointers like it's C)
-        let handle: JoinHandle<()> = thread::spawn(move || {
-            for j in 0..3 {
-                // Mutate the shared vector concurrently with no synchronization
-                // If this works — the gods of undefined behavior have blessed your machine.
-                messages.push(format!("Thread {i} says hello {j}"));
-                println!("[Thread {i}] {:?}", messages.last().unwrap());
-            }
-        });
-        handles.push(handle);
+    // From here on, everybody reads.
+    let config: &'static Config = config;
+    let handles: Vec<_> = (0..config.workers)
+        .map(|i| thread::spawn(move || println!("[thread {i}] {}", config.greeting)))
+        .collect();
+    for h in handles {
+        h.join().unwrap();
     }
-
-    // Wait for all chaos threads to complete
-    for handle in handles {
-        handle.join().unwrap(); // if it panics — you probably deserved it
-    }
-
-    // Main thread continues to push into the same shared vector
-    messages.push("🎉 Final message from main thread".to_string());
-
-    // Print final contents — assuming the vector wasn't corrupted, reallocated, or exploded mid-flight
-    println!("[Main] Final buffer: {:?} ({})", *messages, messages.len());
 }

@@ -1,0 +1,28 @@
+[package]
+name = "lake_race"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "contenders.rs"
+
+[[bench]]
+name = "speed"
+path = "speed.rs"
+harness = false
+
+[[test]]
+name = "contenders"
+path = "same_results.rs"
+
+[dependencies]
+lake = { path = ".." }
+blink-alloc = "0.4.0"
+bump-scope = "2.4.1"
+bumpalo = { version = "3.20.4", features = ["collections"] }
+itoa = "1.0.19"
+typed-arena = "2.0.2"
+
+[dev-dependencies]
+criterion = "0.8.2"

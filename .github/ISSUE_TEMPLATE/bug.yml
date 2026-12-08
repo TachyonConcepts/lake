@@ -1,0 +1,31 @@
+name: Bug
+description: Wrong bytes, a value that changed under you, a panic that should not be, or it does not build somewhere.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: >
+        A few lines that show it, what you got and what you expected. If Miri
+        has something to say about it (`cargo +nightly miri test`), paste
+        that too.
+      placeholder: |
+        let lake = Lake::new(64);
+        let a = lake.alloc(1u64);
+        ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: lake version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS, CPU, `rustc -V`, and the features if not the default ones.
+      placeholder: Linux x86_64, Ryzen 7 7700, rustc 1.91.0
