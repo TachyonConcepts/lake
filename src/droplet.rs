@@ -6,13 +6,15 @@ use crate::bed::Bed;
 use crate::writer::{writer_api, writer_traits};
 
 /// Bytes growing at the top of a lake: an HTTP response, a JSON body, a
-/// line of a log. Made with [`Lake::droplet`](crate::Lake::droplet).
+/// line of a log. Made with [`Lake::droplet`](crate::Lake::droplet), or
+/// the same method of a view or a [`Sea`](crate::Sea).
 ///
 /// While the droplet is the last thing in the lake, every write lands
 /// right after the previous one and the droplet grows in place: no
 /// capacity to guess, no reallocation, no copy. If something else is
 /// allocated from the lake in between, the next write moves the droplet up
-/// once and goes on from there.
+/// once and goes on from there. In a sea, a droplet that reaches the end of
+/// a chunk moves on to the next one, so it never runs dry.
 ///
 /// [`finish`](Droplet::finish) leaves the bytes in the lake and hands them
 /// out. A droplet dropped without finishing gives its bytes back, when it
@@ -68,15 +70,18 @@ impl<'a> Droplet<'a> {
         self.len == 0
     }
 
-    /// How many more bytes fit, if nothing else is allocated meanwhile.
+    /// How many more bytes fit where the droplet is, if nothing else is
+    /// allocated meanwhile. In a lake that is all; in a sea, the droplet
+    /// moves on to a new chunk after that.
     #[inline(always)]
     pub fn remaining(&self) -> usize {
         let pos = self.bed.pos();
+        let room = self.bed.end() - pos;
         if pos == self.top() {
-            self.end - pos
+            room
         } else {
             // Not on top: the next write moves the bytes up first.
-            (self.end - pos).saturating_sub(self.len)
+            room.saturating_sub(self.len)
         }
     }
 
@@ -135,6 +140,8 @@ impl<'a> Droplet<'a> {
         // the compiler knows the first one holds and drops it.
         if self.bed.pos() != top || max > self.end - top {
             self.start = move_up(self.bed, self.start, self.len, max)?;
+            // A sea may have moved on to a new chunk.
+            self.end = self.bed.end();
         }
         // SAFETY: `len` bytes past the start are inside the lake.
         Some(unsafe { self.start.as_ptr().add(self.len) })
@@ -159,7 +166,8 @@ writer_traits!([] Droplet<'_>);
 
 /// The slow way to room at the end: something was allocated after the
 /// droplet, or the lake is nearly full. Moves the bytes up to the top if
-/// they and `max` more fit there, and returns where they are now.
+/// they and `max` more fit there; in a sea that is out of room, to the
+/// start of a new chunk. Returns where they are now.
 ///
 /// A free function and not a method, so that the droplet itself never has
 /// its address taken and stays in registers on the fast path.
@@ -167,17 +175,24 @@ writer_traits!([] Droplet<'_>);
 #[inline(never)]
 fn move_up(bed: &Bed, start: NonNull<u8>, len: usize, max: usize) -> Option<NonNull<u8>> {
     let pos = bed.pos();
-    if pos == start.as_ptr() as usize + len {
-        // On top already, just no room.
-        return None;
-    }
+    let on_top = pos == start.as_ptr() as usize + len;
     let room = bed.end() - pos;
-    if len > room || max > room - len {
-        return None;
+    if on_top || len > room || max > room - len {
+        // On top already, or no room up there either. A lake gives up; a
+        // sea takes in a chunk with room for all of it.
+        #[cfg(feature = "alloc")]
+        let grown = crate::sea::grow(bed, len.checked_add(max)?);
+        #[cfg(not(feature = "alloc"))]
+        let grown = false;
+        if !grown {
+            return None;
+        }
     }
+    let pos = bed.pos();
     let to = bed.at(pos);
     // SAFETY: the old bytes are ours, the new place above `pos` is free,
-    // and the two do not overlap since everything at and above `pos` is.
+    // and the two do not overlap since everything at and above `pos` is,
+    // in the same chunk or in a new one.
     unsafe {
         core::ptr::copy_nonoverlapping(start.as_ptr(), to, len);
         bed.set_pos(pos + len);

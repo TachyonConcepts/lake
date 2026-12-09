@@ -19,6 +19,14 @@ macro_rules! values {
                 })
             })
         });
+        let mut sw = sea();
+        g.bench_function("sea", |b| {
+            b.iter(|| {
+                $module::sea(&mut sw, |x| {
+                    black_box(x);
+                })
+            })
+        });
         let mut bump = bumpalo();
         g.bench_function("bumpalo", |b| {
             b.iter(|| {
@@ -79,6 +87,14 @@ fn strings_and_slices(c: &mut Criterion) {
             })
         })
     });
+    let mut sw = sea();
+    g.bench_function("sea", |b| {
+        b.iter(|| {
+            strs::sea(&mut sw, &src, |x| {
+                black_box(x);
+            })
+        })
+    });
     let mut bump = bumpalo();
     g.bench_function("bumpalo", |b| {
         b.iter(|| {
@@ -126,6 +142,14 @@ fn strings_and_slices(c: &mut Criterion) {
     g.bench_function("lake", |b| {
         b.iter(|| {
             slices::lake(&mut l, &src, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut sw = sea();
+    g.bench_function("sea", |b| {
+        b.iter(|| {
+            slices::sea(&mut sw, &src, |x| {
                 black_box(x);
             })
         })
@@ -178,6 +202,14 @@ fn lists(c: &mut Criterion) {
     g.bench_function("lake", |b| {
         b.iter(|| {
             list::lake(&mut l, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut sw = sea();
+    g.bench_function("sea", |b| {
+        b.iter(|| {
+            list::sea(&mut sw, |x| {
                 black_box(x);
             })
         })
@@ -237,6 +269,14 @@ fn responses(c: &mut Criterion) {
     g.bench_function("SmallLake", |b| {
         b.iter(|| {
             response::small_lake(&mut small, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut sw = sea();
+    g.bench_function("sea", |b| {
+        b.iter(|| {
+            response::sea(&mut sw, |x| {
                 black_box(x);
             })
         })

@@ -122,6 +122,59 @@ fn a_huge_split_does_not_wrap_around() {
 }
 
 #[test]
+#[should_panic(expected = "the lake is full")]
+fn a_huge_layout_does_not_wrap_around() {
+    let lake = Lake::new(64);
+    lake.alloc(1u8);
+    let size = isize::MAX as usize - 63;
+    lake.alloc_layout(Layout::from_size_align(size, 64).unwrap());
+}
+
+/// Thousands of random sizes and alignments over a buffer that starts at
+/// every offset, against the obvious way to do it: round the position up,
+/// add the size, see if it fits.
+#[test]
+fn bump_agrees_with_the_obvious_way() {
+    let rounds = if cfg!(miri) { 300 } else { 50_000 };
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut next = move || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x
+    };
+    let mut buf = [MaybeUninit::<u8>::uninit(); 1024 + 64];
+    for offset in 0..64 {
+        let len = 1024 - (next() % 64) as usize;
+        let view = LakeView::new(&mut buf[offset..offset + len]);
+        let start = view.alloc_layout(Layout::new::<()>()).as_ptr() as usize;
+        let end = start + len;
+        let mut pos = start;
+        for _ in 0..rounds / 64 {
+            let align = 1usize << (next() % 8);
+            let size = match next() % 4 {
+                0 => align * (next() % 4) as usize,
+                1 => (next() % 40) as usize,
+                2 => (next() % 400) as usize,
+                _ => align * (next() % 64) as usize,
+            };
+            let layout = Layout::from_size_align(size, align).unwrap();
+            let at = (pos + align - 1) & !(align - 1);
+            let fits = at + size <= end;
+            match view.try_alloc_layout(layout) {
+                Ok(p) => {
+                    assert!(fits, "{size} {align} at {pos:#x} should not fit");
+                    assert_eq!(p.as_ptr() as usize, at, "{size} {align}");
+                    pos = at + size;
+                }
+                Err(Full) => assert!(!fits, "{size} {align} at {pos:#x} should fit"),
+            }
+            assert_eq!(view.used(), pos - start);
+        }
+    }
+}
+
+#[test]
 fn slices_of_every_short_length() {
     let lake = Lake::new(64 * 1024);
     let bytes: Vec<u8> = (0..200u8).collect();

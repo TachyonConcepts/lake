@@ -11,6 +11,9 @@ macro_rules! same_values {
         assert_eq!(expected.len(), N);
 
         let mut got = Vec::new();
+        $module::sea(&mut sea(), |x| got.push(*x));
+        assert_eq!(got, expected, "sea");
+        got.clear();
         $module::bumpalo(&mut bumpalo(), |x| got.push(*x));
         assert_eq!(got, expected, "bumpalo");
         got.clear();
@@ -43,6 +46,9 @@ fn strings() {
     assert_eq!(expected, src);
 
     let mut got = Vec::new();
+    strs::sea(&mut sea(), &src, |s| got.push(s.to_owned()));
+    assert_eq!(got, expected, "sea");
+    got.clear();
     strs::bumpalo(&mut bumpalo(), &src, |s| got.push(s.to_owned()));
     assert_eq!(got, expected, "bumpalo");
     got.clear();
@@ -67,6 +73,9 @@ fn slices() {
     assert_eq!(expected, src);
 
     let mut got = Vec::new();
+    slices::sea(&mut sea(), &src, |s| got.push(s.to_vec()));
+    assert_eq!(got, expected, "sea");
+    got.clear();
     slices::bumpalo(&mut bumpalo(), &src, |s| got.push(s.to_vec()));
     assert_eq!(got, expected, "bumpalo");
     got.clear();
@@ -88,12 +97,13 @@ fn lists() {
     let expected = (0..N as u64).sum::<u64>();
     let mut got = Vec::new();
     list::lake(&mut lake(), |s| got.push(s));
+    list::sea(&mut sea(), |s| got.push(s));
     list::bumpalo(&mut bumpalo(), |s| got.push(s));
     list::bump_scope(&mut bump_scope(), |s| got.push(s));
     list::blink(&mut blink(), |s| got.push(s));
     list::typed_arena(|s| got.push(s));
     list::boxed(|s| got.push(s));
-    assert_eq!(got, [expected; 6]);
+    assert_eq!(got, [expected; 7]);
 }
 
 #[test]
@@ -112,18 +122,20 @@ fn responses() {
     let mut got = Vec::new();
     // Twice each, to see that the second round starts clean.
     let mut l = lake();
+    let mut sw = sea();
     let mut small = SmallLake::<256>::new();
     let mut b = bumpalo();
     let mut s = bump_scope();
     let mut string = String::new();
     for _ in 0..2 {
         response::lake(&mut l, |r| got.push(r.to_vec()));
+        response::sea(&mut sw, |r| got.push(r.to_vec()));
         response::small_lake(&mut small, |r| got.push(r.to_vec()));
         response::bumpalo(&mut b, |r| got.push(r.to_vec()));
         response::bump_scope(&mut s, |r| got.push(r.to_vec()));
         response::string(&mut string, |r| got.push(r.to_vec()));
     }
-    assert_eq!(got.len(), 10);
+    assert_eq!(got.len(), 12);
     for r in got {
         assert_eq!(String::from_utf8(r).unwrap(), expected);
     }

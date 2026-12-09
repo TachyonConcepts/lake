@@ -22,17 +22,24 @@ Rewritten from scratch; the API is different.
 - `SmallLake<N>`: the same writer over a buffer inside its owner.
 - `LakeView` runs over memory you give it, a buffer on the stack or a piece
   of a lake from `split`. Everything a `Lake` does, a view does too.
+- `Sea`: a lake that grows. When a chunk is full it takes in a new one,
+  twice as big. On the way in it runs the lake's own code, so it is just as
+  fast, and `reset` leaves one chunk that holds the whole round, so a sea
+  emptied every round stops calling the allocator after the first big one.
+  A droplet in a sea moves on to a new chunk when it reaches the end of
+  one.
 - `scope(|lake| ...)` takes back everything allocated inside.
   `snapshot` and `rewind` for the same by hand.
 - `with_lake(|lake| ...)` gives every thread its own lake, set up on first
   use and emptied for every call.
 - `FBC!` hands out a `&'static mut T` from a leaked `Box`.
 - `no_std`: without the `std` feature there is no thread lake and no
-  `io::Write`; without `alloc` there is no `Lake`, but `LakeView` and
-  `SmallLake` still work.
-- 1.25 to 1.5 times as fast as bumpalo, bump-scope and blink-alloc on
-  values, strings and linked lists, and 1.5 times as fast as bumpalo at
-  building an HTTP response (1.7 with `SmallLake`).
+  `io::Write`; without `alloc` there is no `Lake` and no `Sea`, but
+  `LakeView` and `SmallLake` still work.
+- 1.2 to 1.5 times as fast as the fastest of bumpalo, bump-scope and
+  blink-alloc on every job in the race, and 1.5 times as fast as bumpalo at
+  building an HTTP response (1.8 with `SmallLake`). A `Sea` keeps the same
+  pace once it has grown.
 - MSRV is 1.85.
 
 Fixed, from 0.2:

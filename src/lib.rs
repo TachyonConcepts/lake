@@ -20,6 +20,8 @@
 //!
 //! - [`Lake`] owns its memory, [`LakeView`] borrows it: a stack buffer, or a
 //!   piece of a lake split off with [`Lake::split`].
+//! - [`Sea`] is a lake that grows: when a chunk is full it takes in a new
+//!   one, and on the way in it is exactly as fast as a lake.
 //! - [`Droplet`] is bytes growing in place at the top of a lake.
 //! - [`SmallLake`] is a fixed buffer inside its owner, for building
 //!   responses without the heap.
@@ -35,7 +37,8 @@
 //! # Features
 //!
 //! - `std` (default): [`with_lake`], and `std::io::Write` for the writers.
-//! - `alloc`: [`Lake`], which takes its memory from the global allocator.
+//! - `alloc`: [`Lake`] and [`Sea`], which take their memory from the global
+//!   allocator.
 //!
 //! Without both the crate is `no_std` and allocates nothing itself:
 //! [`LakeView`] runs over a buffer you give it, [`SmallLake`] over its own.
@@ -53,6 +56,8 @@ mod droplet;
 mod fbc;
 mod lake;
 mod raw;
+#[cfg(feature = "alloc")]
+mod sea;
 mod small_lake;
 #[cfg(feature = "std")]
 mod thread;
@@ -63,6 +68,8 @@ pub use droplet::Droplet;
 #[cfg(feature = "alloc")]
 pub use lake::Lake;
 pub use lake::{LakeView, Snapshot};
+#[cfg(feature = "alloc")]
+pub use sea::Sea;
 pub use small_lake::SmallLake;
 #[cfg(feature = "std")]
 pub use thread::{DEFAULT_SIZE, thread_lake_init, with_lake};

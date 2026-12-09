@@ -50,10 +50,12 @@ def main():
                 label = "String, reused (for scale)"
             elif name in SCALE:
                 label = f"{name} (the heap, for scale)"
+            elif name == "sea":
+                label = "sea, grown to fit"
             else:
                 label = name
             ratio = f"{ns / fastest:.2f}x"
-            if name in ("lake", "SmallLake"):
+            if name in ("lake", "SmallLake", "sea"):
                 print(f"| **{label}** | **{ns:.1f}** | {ratio} |")
             else:
                 print(f"| {label} | {ns:.1f} | {ratio} |")

@@ -79,3 +79,34 @@ fn padded_keeps_the_last_digits() {
         }
     }
 }
+
+/// A number that fits, but not with room to spare for the longest one,
+/// takes the slow way through a buffer of its own.
+#[test]
+fn numbers_fit_with_just_enough_room() {
+    let mut values = interesting_u64();
+    values.truncate(if cfg!(miri) { 60 } else { 5000 });
+    for v in values {
+        let text = v.to_string();
+        let mut s = SmallLake::<24>::new();
+        s.write(&[b'.'; 24][..24 - text.len()]);
+        s.write_u64(v);
+        assert_eq!(&s.as_bytes()[24 - text.len()..], text.as_bytes());
+        assert_eq!(s.remaining(), 0);
+
+        let neg = format!("-{v}");
+        if let Ok(signed @ ..0) = neg.parse::<i64>() {
+            let mut s = SmallLake::<24>::new();
+            s.write(&[b'.'; 24][..24 - neg.len()]);
+            s.write_i64(signed);
+            assert_eq!(&s.as_bytes()[24 - neg.len()..], neg.as_bytes());
+        }
+
+        let lake = Lake::new(64);
+        let mut d = lake.droplet();
+        d.write(&[b'.'; 64][..64 - text.len()]);
+        d.write_u64(v);
+        assert_eq!(&d.as_bytes()[64 - text.len()..], text.as_bytes());
+        assert_eq!(d.remaining(), 0);
+    }
+}

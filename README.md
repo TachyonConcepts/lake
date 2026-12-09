@@ -25,6 +25,9 @@ It grows no further. What you get is a still, peaceful lake, not a swampy
 heap. This is not a GC, not a toy arena, and not another abstraction. This
 is your memory, and you're in charge.
 
+And for when the worst case is anyone's guess, there is the `Sea`: the same
+lake on the way in, which takes in more water when it runs out.
+
 ```toml
 [dependencies]
 lake = "1"
@@ -69,6 +72,23 @@ the stack or in a struct. No heap at all.
 buffer on the stack, or a piece of a lake from `split`, which can be
 emptied on its own.
 
+**`Sea`** is a lake that never runs dry. When a chunk is full it takes in a
+new one, twice as big, and goes on; a droplet that reaches the end of a
+chunk moves on with it. Growing is the slow path, out of line, so on the
+way in a sea is a lake: the same instructions, the same speed. `reset`
+leaves one chunk that holds everything the round took, and gives the rest
+back, so a sea emptied every round grows in the first big one and then
+never calls the allocator again.
+
+```rust
+let mut sea = Sea::new(); // 4 KiB to start with, no guessing
+for request in requests {
+    let parsed = parse(&sea, request); // takes what it takes
+    respond(parsed);
+    sea.reset(); // after the first big request, one store
+}
+```
+
 **Taking it back.** `reset` empties the lake. `snapshot` and `rewind` go
 back to some point. `scope(|lake| ...)` runs a closure and takes back
 everything it allocated:
@@ -93,8 +113,8 @@ as long as the program.
 - The compiler guards the water. Every allocation borrows the lake and
   emptying it takes `&mut`, so a reference into a lake cannot outlive what
   it points to. That costs nothing at run time.
-- It does not grow. When it runs dry, an allocation panics, or the `try_`
-  version says `Full`. Size it for the worst case.
+- A lake does not grow. When it runs dry, an allocation panics, or the
+  `try_` version says `Full`. Size it for the worst case, or take a `Sea`.
 - Destructors never run. A lake is for plain data, like an arena should be:
   a `String` put in a lake leaks its heap buffer.
 
@@ -114,9 +134,11 @@ cargo bench -p lake_race   # and here is how fast
 
 Every contender does the same work, the fastest way its API allows, and
 the test checks that they all hand out the same values. Everybody starts
-with a megabyte of room and is reset before every round. typed-arena cannot
-be reset, so it gets a new arena of the right size every round. `Box` and
-`String` are the heap, for scale.
+with a megabyte of room and is reset before every round, except the sea,
+which starts with its default 4 KiB and grows to fit: its row is what a sea
+costs once it has grown. typed-arena cannot be reset, so it gets a new
+arena of the right size every round. `Box` and `String` are the heap, for
+scale.
 
 Measured with criterion on an i9-10900KF under Windows 10, pinned to one
 core. Nanoseconds per round, lower is better.
@@ -131,77 +153,84 @@ Shared runners are noisy, so trust the order more than the digits.
 
 | | Windows |
 |---|---:|
+| **sea**, grown to fit | **797** |
 | **lake** | **837** |
-| blink-alloc | 1,132 |
-| bumpalo | 1,157 |
-| bump-scope | 1,197 |
-| typed-arena | 1,266 |
-| Box, the heap, for scale | 64,918 |
+| blink-alloc | 1,141 |
+| bumpalo | 1,154 |
+| bump-scope | 1,196 |
+| typed-arena | 1,254 |
+| Box, the heap, for scale | 63,856 |
 
 **1000 × `u64`**
 
 | | Windows |
 |---|---:|
-| **lake** | **798** |
-| bumpalo | 1,190 |
-| blink-alloc | 1,304 |
-| bump-scope | 1,322 |
-| typed-arena | 1,488 |
-| Box, the heap, for scale | 64,275 |
+| **lake** | **791** |
+| **sea**, grown to fit | **809** |
+| bumpalo | 1,188 |
+| bump-scope | 1,294 |
+| blink-alloc | 1,301 |
+| typed-arena | 1,470 |
+| Box, the heap, for scale | 63,376 |
 
 **1000 × a 24-byte struct**
 
 | | Windows |
 |---|---:|
-| **lake** | **1,032** |
-| bumpalo | 1,307 |
+| **sea**, grown to fit | **1,022** |
+| **lake** | **1,029** |
+| bumpalo | 1,288 |
 | blink-alloc | 1,380 |
-| bump-scope | 1,408 |
-| typed-arena | 2,339 |
-| Box, the heap, for scale | 65,595 |
+| bump-scope | 1,407 |
+| typed-arena | 1,652 |
+| Box, the heap, for scale | 63,607 |
 
 **1000 short strings**, HTTP header names and values
 
 | | Windows |
 |---|---:|
-| **lake** | **1,776** |
-| bump-scope | 2,217 |
-| blink-alloc | 2,302 |
-| bumpalo | 2,539 |
-| typed-arena | 11,638 |
-| String, for scale | 75,242 |
+| **lake** | **1,665** |
+| **sea**, grown to fit | **1,669** |
+| bump-scope | 2,257 |
+| blink-alloc | 2,261 |
+| bumpalo | 2,345 |
+| typed-arena | 11,514 |
+| String, for scale | 67,566 |
 
 **1000 slices** of 1 to 16 `u32`
 
 | | Windows |
 |---|---:|
-| **lake** | **2,648** |
-| bump-scope | 2,812 |
-| bumpalo | 2,831 |
-| blink-alloc | 2,872 |
-| typed-arena | 8,962 |
-| Box, the heap, for scale | 68,566 |
+| **lake** | **2,380** |
+| **sea**, grown to fit | **2,382** |
+| blink-alloc | 2,808 |
+| bump-scope | 2,835 |
+| bumpalo | 2,957 |
+| typed-arena | 8,843 |
+| Box, the heap, for scale | 69,686 |
 
 **A linked list of 1000 nodes**, built and walked: what a parser does with its tree
 
 | | Windows |
 |---|---:|
-| **lake** | **1,645** |
-| bumpalo | 2,108 |
-| bump-scope | 2,199 |
-| blink-alloc | 2,220 |
-| typed-arena | 2,396 |
-| Box, the heap, for scale | 55,262 |
+| **lake** | **1,590** |
+| **sea**, grown to fit | **1,605** |
+| bumpalo | 2,089 |
+| blink-alloc | 2,137 |
+| bump-scope | 2,166 |
+| typed-arena | 2,362 |
+| Box, the heap, for scale | 53,313 |
 
 **One HTTP response**, about 130 bytes with a number in the middle
 
 | | Windows |
 |---|---:|
-| **lake, SmallLake** | **5.3** |
-| **lake, Droplet** | **6.3** |
-| bumpalo | 9.2 |
-| bump-scope | 11.3 |
-| String, reused | 7.3 |
+| **lake, SmallLake** | **5.2** |
+| **sea, Droplet** | **6.1** |
+| **lake, Droplet** | **6.2** |
+| bumpalo | 9.5 |
+| bump-scope | 11.5 |
+| String, reused | 7.4 |
 
 In the last table the droplet grows in the lake with nothing to guess.
 bumpalo gets a `String` with room for 256 bytes up front, bump-scope gets
@@ -209,8 +238,10 @@ its `MutBumpString`, which takes the rest of the chunk the way a droplet
 does. `SmallLake` and the reused `String` keep their buffer between rounds
 and allocate nothing at all. Numbers go through itoa for everyone but lake.
 
-On slices the copying is most of the work, which is why everybody is close
-there.
+On slices the copying is most of the work, which is why the gap is
+smallest there. The sea and the lake run the same instructions in all of
+these loops: the few percent between them, either way, are where the code
+happened to land in memory.
 
 ## How
 
@@ -225,11 +256,15 @@ from this one with an add and a mask: a type's size is always a multiple of
 its alignment, so rounding the end up is the same as rounding the start up
 and adding. Most arenas take three to five dependent steps there, and in a
 loop of allocations that chain is what sets the pace. The bounds check sits
-off that chain and is a single comparison, overflow included.
+off that chain: the carry of that same add, and one comparison with the
+end. For bytes and strings, which need no rounding, it is a subtraction and
+a comparison.
 
 **No `memcpy` for short things.** Strings and slices up to 64 bytes are
 copied with two overlapping loads and stores of the right width, so a
-header name or a small slice never pays for a function call.
+header name or a small slice never pays for a function call. And they go
+straight from register to memory: copied as values, the compiler parked
+them on the stack first in a loop, which cost a tenth on slices.
 
 **Droplets stay in registers.** A droplet keeps its own copy of where the
 lake ends and never has its address taken on the fast path, so the
@@ -239,7 +274,24 @@ themselves, one comparison each, and one store of the new position.
 
 **Numbers go straight into place.** Two digits at a time from a table of
 pairs, the same one as in NanoClock and tachyon_json, written into the
-lake where they belong. No temporary buffer, no `fmt`.
+lake where they belong. No temporary buffer, no `fmt`. Faster than itoa at
+every length, from 10% on two digits to 30% on eight. The rare write that
+finds no room for the longest number goes out of line, which took the code
+of a whole HTTP response from 1,300 instructions to 900.
+
+**The sea grows off the fast path.** A sea keeps the bounds of its current
+chunk right in the struct, as a lake does, and copies the new ones in when
+it moves on. Its allocations are the lake's few instructions and a call
+that only happens once per chunk. Adding it cost the lake nothing: every
+allocation in a `Lake` compiles to the same instructions as before the sea
+was there, give or take the names of registers, checked in the assembly.
+
+**The sea never gives its address away.** Not even on a slow path:
+growing, `reset` and `rewind` get the chunks as values and hand the new
+place back the same way. One call that took `&mut self`, anywhere in a
+function, even in a branch never taken, and the compiler had to assume
+that anything opaque could change the sea: the position went to memory
+and back on every allocation, and a sea was 40% slower than a lake.
 
 **Nothing is touched in advance.** `Lake::new` takes the memory from the
 system and does not zero it, so a big lake costs nothing until it is used.
@@ -250,7 +302,7 @@ Speed comes first in the Tachyon projects, so the `unsafe` stays wherever
 it buys some: writes into room checked once instead of per byte, unaligned
 loads and stores, handing out memory the borrow checker cannot see into.
 Every pointer carries the provenance of the whole buffer, and the copies
-move bytes as `MaybeUninit`, so padding stays padding and pointers stay
+are `memcpy` of a fixed size, so padding stays padding and pointers stay
 pointers. Every `unsafe` block says why it holds, and CI runs the tests
 under Miri, with strict provenance, under both the stacked and the tree
 borrows rules, and on a big-endian machine.
@@ -277,7 +329,8 @@ in the [changelog](CHANGELOG.md).
 ## Features
 
 - `std` (default): `with_lake`, and `io::Write` for the writers.
-- `alloc`: `Lake`, which takes its memory from the global allocator.
+- `alloc`: `Lake` and `Sea`, which take their memory from the global
+  allocator.
 
 Without them the crate is `no_std` and allocates nothing itself:
 `LakeView` runs over a buffer you give it, `SmallLake` over its own.

@@ -56,14 +56,14 @@ pub struct Lake {
 /// assert_eq!(*point, (1.5, -2.0));
 /// ```
 pub struct LakeView<'a> {
-    bed: Bed,
-    water: PhantomData<&'a mut [MaybeUninit<u8>]>,
+    pub(crate) bed: Bed,
+    pub(crate) water: PhantomData<&'a mut [MaybeUninit<u8>]>,
 }
 
 /// The water level of a lake at some moment, to [`rewind`](Lake::rewind)
 /// to later.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Snapshot(usize);
+pub struct Snapshot(pub(crate) usize);
 
 // SAFETY: a lake owns its buffer like a Vec does. The allocations in it
 // borrow the lake, so none of them can be around while it changes threads.
@@ -133,9 +133,9 @@ impl<'a> LakeView<'a> {
     }
 }
 
-/// The API of both lakes. A macro rather than a trait so that nobody has to
-/// import anything, and so that each method is documented where it is used.
-macro_rules! lake_api {
+/// What is the same for a lake and a view of one: how full it is, and
+/// emptying it. A sea has its own.
+macro_rules! level_api {
     () => {
         /// The size of the lake in bytes.
         #[inline(always)]
@@ -222,11 +222,42 @@ macro_rules! lake_api {
             result
         }
 
-        /// Moves `value` into the lake.
+        /// `size` bytes aligned to `align`, or the panic that says the
+        /// lake is full.
+        #[inline(always)]
+        #[track_caller]
+        fn take(&self, size: usize, align: usize) -> NonNull<u8> {
+            match self.bed.bump(size, align) {
+                Some(p) => p,
+                None => full(size, self.remaining()),
+            }
+        }
+
+        #[inline(always)]
+        fn try_take(&self, size: usize, align: usize) -> Option<NonNull<u8>> {
+            self.bed.bump(size, align)
+        }
+
+        #[inline(always)]
+        #[track_caller]
+        fn no_room(&self, size: usize) -> ! {
+            full(size, self.remaining())
+        }
+    };
+}
+
+/// The allocations, the same for a lake, a view and a sea. Each of them
+/// brings `take`, `try_take` and `no_room`, which say what happens when
+/// there is no room: a lake panics, a sea grows. A macro rather than a trait so that
+/// nobody has to import anything, and so that each method is documented
+/// where it is used.
+macro_rules! lake_api {
+    ($water:literal, $setup:literal, $when_full:literal) => {
+        #[doc = concat!("Moves `value` into the ", $water, ".")]
         ///
         /// # Panics
         ///
-        /// When the lake is full. See [`try_alloc`](Self::try_alloc).
+        #[doc = $when_full]
         #[inline(always)]
         #[track_caller]
         #[allow(clippy::mut_from_ref)]
@@ -252,7 +283,7 @@ macro_rules! lake_api {
             }
         }
 
-        /// Makes the value with `f` right in the lake, which saves the
+        #[doc = concat!("Makes the value with `f` right in the ", $water, ", which saves the")]
         /// copy from the stack for big values.
         #[inline(always)]
         #[track_caller]
@@ -299,15 +330,23 @@ macro_rules! lake_api {
             }
         }
 
-        /// A copy of `src` in the lake. Short slices are copied inline,
+        #[doc = concat!("A copy of `src` in the ", $water, ". Short slices are copied inline,")]
         /// without a call to `memcpy`.
         #[inline(always)]
         #[track_caller]
         #[allow(clippy::mut_from_ref)]
         pub fn alloc_slice_copy<T: Copy>(&self, src: &[T]) -> &mut [T] {
-            match self.try_alloc_slice_copy(src) {
-                Ok(slice) => slice,
-                Err(Full) => full(size_of_val(src), self.remaining()),
+            let size = size_of_val(src);
+            let p = if size_of::<T>() == 0 {
+                NonNull::<T>::dangling().cast()
+            } else {
+                self.take(size, align_of::<T>())
+            };
+            // SAFETY: room for `size` bytes, aligned for T, ours alone; T is
+            // Copy, so the bytes are a valid copy.
+            unsafe {
+                raw::copy(src.as_ptr().cast(), p.as_ptr(), size);
+                core::slice::from_raw_parts_mut(p.as_ptr().cast(), src.len())
             }
         }
 
@@ -320,10 +359,9 @@ macro_rules! lake_api {
             let p = if size_of::<T>() == 0 {
                 NonNull::<T>::dangling().cast()
             } else {
-                self.bed.bump(size, align_of::<T>()).ok_or(Full)?
+                self.try_take(size, align_of::<T>()).ok_or(Full)?
             };
-            // SAFETY: room for `size` bytes, aligned for T, ours alone; T is
-            // Copy, so the bytes are a valid copy.
+            // SAFETY: as in `alloc_slice_copy`.
             unsafe {
                 raw::copy(src.as_ptr().cast(), p.as_ptr(), size);
                 Ok(core::slice::from_raw_parts_mut(
@@ -333,7 +371,7 @@ macro_rules! lake_api {
             }
         }
 
-        /// A copy of `src` in the lake, made with `clone`.
+        #[doc = concat!("A copy of `src` in the ", $water, ", made with `clone`.")]
         #[inline]
         #[track_caller]
         #[allow(clippy::mut_from_ref)]
@@ -344,7 +382,7 @@ macro_rules! lake_api {
         /// A slice of `len` values made by `f(index)`.
         ///
         /// If `f` panics halfway, the values made so far are leaked, as
-        /// everything in a lake is.
+        #[doc = concat!("everything in a ", $water, " is.")]
         #[inline]
         #[track_caller]
         #[allow(clippy::mut_from_ref)]
@@ -366,23 +404,17 @@ macro_rules! lake_api {
         #[track_caller]
         #[allow(clippy::mut_from_ref)]
         pub fn alloc_slice_uninit<T>(&self, len: usize) -> &mut [MaybeUninit<T>] {
-            let Ok(layout) = Layout::array::<T>(len) else {
-                full(usize::MAX, self.remaining())
-            };
-            let p = if layout.size() == 0 {
-                NonNull::<T>::dangling().cast()
-            } else {
-                match self.bed.bump(layout.size(), layout.align()) {
-                    Some(p) => p,
-                    None => full(layout.size(), self.remaining()),
-                }
+            let p = match Layout::array::<T>(len) {
+                Ok(layout) if layout.size() == 0 => NonNull::<T>::dangling().cast(),
+                Ok(layout) => self.take(layout.size(), layout.align()),
+                Err(_) => self.no_room(usize::MAX),
             };
             // SAFETY: room for `len` T's, aligned, ours alone; MaybeUninit
             // needs nothing more.
             unsafe { core::slice::from_raw_parts_mut(p.as_ptr().cast(), len) }
         }
 
-        /// A copy of `src` in the lake.
+        #[doc = concat!("A copy of `src` in the ", $water, ".")]
         #[inline(always)]
         #[track_caller]
         #[allow(clippy::mut_from_ref)]
@@ -406,42 +438,35 @@ macro_rules! lake_api {
         #[inline(always)]
         #[track_caller]
         pub fn alloc_layout(&self, layout: Layout) -> NonNull<u8> {
-            match self.bed.bump(layout.size(), layout.align()) {
-                Some(p) => p,
-                None => full(layout.size(), self.remaining()),
-            }
+            self.take(layout.size(), layout.align())
         }
 
         /// [`alloc_layout`](Self::alloc_layout) that returns [`Full`]
         /// instead of panicking.
         #[inline(always)]
         pub fn try_alloc_layout(&self, layout: Layout) -> Result<NonNull<u8>, Full> {
-            self.bed.bump(layout.size(), layout.align()).ok_or(Full)
+            self.try_take(layout.size(), layout.align()).ok_or(Full)
         }
 
-        /// Splits off `len` bytes as a lake of their own. The view can be
-        /// emptied and rewound without touching this lake, and goes away
+        #[doc = concat!("Splits off `len` bytes as a lake of their own. The view can be")]
+        #[doc = concat!("emptied and rewound without touching this ", $water, ", and goes away")]
         /// with it.
         ///
         /// ```
-        /// let lake = lake::Lake::new(4096);
-        /// let mut view = lake.split(1024);
+        #[doc = $setup]
+        /// let mut view = water.split(1024);
         /// for _ in 0..3 {
         ///     view.alloc_str("scratch");
         ///     view.reset();
         /// }
-        /// assert_eq!(lake.used(), 1024);
+        /// assert_eq!(water.used(), 1024);
         /// ```
         #[inline]
         #[track_caller]
         pub fn split(&self, len: usize) -> LakeView<'_> {
-            if len > isize::MAX as usize {
-                full(len, self.remaining())
-            }
-            let p = match self.bed.bump(len, 16) {
-                Some(p) => p,
-                None => full(len, self.remaining()),
-            };
+            // Any `len` is fine here: rounding a multiple of 16 up to 16
+            // never overflows, and more than fits says no.
+            let p = self.take(len, 16);
             // SAFETY: `len` bytes, taken from this lake for as long as it is
             // borrowed.
             LakeView {
@@ -450,12 +475,12 @@ macro_rules! lake_api {
             }
         }
 
-        /// An empty [`Droplet`] at the top of the lake: bytes written into
+        #[doc = concat!("An empty [`Droplet`] at the top of the ", $water, ": bytes written into")]
         /// it grow in place, with no copying and no capacity to guess.
         ///
         /// ```
-        /// let lake = lake::Lake::new(1024);
-        /// let mut response = lake.droplet();
+        #[doc = $setup]
+        /// let mut response = water.droplet();
         /// response.push_str("HTTP/1.1 200 OK\r\nContent-Length: ");
         /// response.write_u64(13);
         /// response.push_str("\r\n\r\nHello, World!");
@@ -469,10 +494,10 @@ macro_rules! lake_api {
         #[inline(always)]
         #[track_caller]
         fn place<T>(&self) -> *mut T {
-            match self.try_place::<T>() {
-                Some(p) => p,
-                None => full(size_of::<T>(), self.remaining()),
+            if size_of::<T>() == 0 {
+                return NonNull::<T>::dangling().as_ptr();
             }
+            self.take(size_of::<T>(), align_of::<T>()).cast().as_ptr()
         }
 
         #[inline(always)]
@@ -481,8 +506,7 @@ macro_rules! lake_api {
                 return Some(NonNull::<T>::dangling().as_ptr());
             }
             Some(
-                self.bed
-                    .bump(size_of::<T>(), align_of::<T>())?
+                self.try_take(size_of::<T>(), align_of::<T>())?
                     .cast()
                     .as_ptr(),
             )
@@ -491,12 +515,25 @@ macro_rules! lake_api {
 }
 
 #[cfg(feature = "alloc")]
+pub(crate) use lake_api;
+
+#[cfg(feature = "alloc")]
 impl Lake {
-    lake_api!();
+    level_api!();
+    lake_api!(
+        "lake",
+        "let water = lake::Lake::new(4096);",
+        "When the lake is full. See [`try_alloc`](Self::try_alloc)."
+    );
 }
 
 impl LakeView<'_> {
-    lake_api!();
+    level_api!();
+    lake_api!(
+        "lake",
+        "let lake = lake::Lake::new(4096);\nlet water = lake.split(2048);",
+        "When the lake is full. See [`try_alloc`](Self::try_alloc)."
+    );
 }
 
 #[cfg(feature = "alloc")]

@@ -9,12 +9,15 @@
 // blink-alloc's `put_no_drop`). typed-arena cannot be reset, so it gets a
 // new arena of the right size every round. The std rows are the heap, for
 // scale.
+//
+// Except the sea, which starts with the default 4 KiB and grows to fit:
+// it is in the race to show what growing costs once it has grown.
 
 use std::hint::black_box;
 
 use blink_alloc::{Blink, BlinkAlloc};
 use bump_scope::MutBumpString;
-use lake::{Lake, SmallLake};
+use lake::{Lake, Sea, SmallLake};
 use typed_arena::Arena;
 
 pub use bump_scope::Bump as BumpScope;
@@ -27,6 +30,11 @@ pub const CAPACITY: usize = 1 << 20;
 
 pub fn lake() -> Lake {
     Lake::new(CAPACITY)
+}
+
+/// No capacity given: it grows to whatever a round takes.
+pub fn sea() -> Sea {
+    Sea::new()
 }
 
 pub fn bumpalo() -> Bump {
@@ -99,6 +107,14 @@ macro_rules! values {
             }
 
             #[inline]
+            pub fn sea(sea: &mut Sea, mut see: impl FnMut(&$t)) {
+                sea.reset();
+                for i in 0..N {
+                    see(sea.alloc(make(i)));
+                }
+            }
+
+            #[inline]
             pub fn bumpalo(bump: &mut Bump, mut see: impl FnMut(&$t)) {
                 bump.reset();
                 for i in 0..N {
@@ -163,6 +179,14 @@ pub mod strs {
     }
 
     #[inline]
+    pub fn sea(sea: &mut Sea, src: &[String], mut see: impl FnMut(&str)) {
+        sea.reset();
+        for s in src {
+            see(sea.alloc_str(s));
+        }
+    }
+
+    #[inline]
     pub fn bumpalo(bump: &mut Bump, src: &[String], mut see: impl FnMut(&str)) {
         bump.reset();
         for s in src {
@@ -213,6 +237,14 @@ pub mod slices {
         lake.reset();
         for s in src {
             see(lake.alloc_slice_copy(s));
+        }
+    }
+
+    #[inline]
+    pub fn sea(sea: &mut Sea, src: &[Vec<u32>], mut see: impl FnMut(&[u32])) {
+        sea.reset();
+        for s in src {
+            see(sea.alloc_slice_copy(s));
         }
     }
 
@@ -290,6 +322,19 @@ pub mod list {
         let mut head = None;
         for i in 0..N {
             head = Some(&*lake.alloc(Node {
+                value: black_box(i as u64),
+                next: head,
+            }));
+        }
+        see(walk(head));
+    }
+
+    #[inline]
+    pub fn sea(sea: &mut Sea, mut see: impl FnMut(u64)) {
+        sea.reset();
+        let mut head = None;
+        for i in 0..N {
+            head = Some(&*sea.alloc(Node {
                 value: black_box(i as u64),
                 next: head,
             }));
@@ -390,6 +435,20 @@ pub mod response {
     pub fn lake(lake: &mut Lake, mut see: impl FnMut(&[u8])) {
         lake.reset();
         let mut r = lake.droplet();
+        r.push_str(STATUS);
+        r.push_str(SERVER);
+        r.push_str(DATE);
+        r.push_str("Content-Length: ");
+        r.write_u64(black_box(BODY.len() as u64));
+        r.push_str("\r\n\r\n");
+        r.push_str(black_box(BODY));
+        see(r.finish());
+    }
+
+    #[inline]
+    pub fn sea(sea: &mut Sea, mut see: impl FnMut(&[u8])) {
+        sea.reset();
+        let mut r = sea.droplet();
         r.push_str(STATUS);
         r.push_str(SERVER);
         r.push_str(DATE);

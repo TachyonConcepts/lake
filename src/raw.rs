@@ -2,15 +2,16 @@
 // before. Everything here is unchecked on purpose: the checks happen once,
 // in the callers, and not again for every byte.
 
-use core::mem::MaybeUninit;
-
 /// `memcpy` without the call for the short lengths an arena mostly sees,
 /// up to 64 bytes: two overlapping loads and stores cover any length
 /// between a size and twice that size.
 ///
-/// The words are moved as `MaybeUninit`, which keeps every byte as it was:
-/// padding stays uninitialized and pointers keep their provenance, so a
-/// copied `&str` or a struct with holes in it is still a proper copy.
+/// Each piece is a `copy_nonoverlapping` of a constant size, which the
+/// compiler turns into one load and one store, and which keeps every byte
+/// as it was: padding stays uninitialized and pointers keep their
+/// provenance, so a copied `&str` or a struct with holes in it is still a
+/// proper copy. (Moving the pieces as `MaybeUninit<[u64; 2]>` values does
+/// the same, but in a loop the compiler parks them on the stack first.)
 ///
 /// # Safety
 ///
@@ -18,42 +19,33 @@ use core::mem::MaybeUninit;
 /// must not overlap.
 #[inline(always)]
 pub(crate) unsafe fn copy(src: *const u8, dst: *mut u8, n: usize) {
-    type W8 = MaybeUninit<u64>;
-    type W4 = MaybeUninit<u32>;
-    type W16 = MaybeUninit<[u64; 2]>;
-    type W32 = MaybeUninit<[u64; 4]>;
+    /// The first `K` and the last `K` bytes, for `K <= n <= 2 * K`.
+    #[inline(always)]
+    unsafe fn ends<const K: usize>(src: *const u8, dst: *mut u8, n: usize) {
+        // SAFETY: both pieces are inside the `n` bytes.
+        unsafe {
+            core::ptr::copy_nonoverlapping(src, dst, K);
+            core::ptr::copy_nonoverlapping(src.add(n - K), dst.add(n - K), K);
+        }
+    }
     // SAFETY: every access stays within the `n` bytes the caller vouches
     // for on both sides.
     unsafe {
         if n <= 16 {
             if n >= 8 {
-                let a = src.cast::<W8>().read_unaligned();
-                let b = src.add(n - 8).cast::<W8>().read_unaligned();
-                dst.cast::<W8>().write_unaligned(a);
-                dst.add(n - 8).cast::<W8>().write_unaligned(b);
+                ends::<8>(src, dst, n);
             } else if n >= 4 {
-                let a = src.cast::<W4>().read_unaligned();
-                let b = src.add(n - 4).cast::<W4>().read_unaligned();
-                dst.cast::<W4>().write_unaligned(a);
-                dst.add(n - 4).cast::<W4>().write_unaligned(b);
+                ends::<4>(src, dst, n);
             } else if n > 0 {
                 // 1 to 3 bytes: first, middle and last cover all of them.
-                let (src, dst) = (src.cast::<MaybeUninit<u8>>(), dst.cast::<MaybeUninit<u8>>());
-                let (a, b, c) = (*src, *src.add(n / 2), *src.add(n - 1));
-                *dst = a;
-                *dst.add(n / 2) = b;
-                *dst.add(n - 1) = c;
+                core::ptr::copy_nonoverlapping(src, dst, 1);
+                core::ptr::copy_nonoverlapping(src.add(n / 2), dst.add(n / 2), 1);
+                core::ptr::copy_nonoverlapping(src.add(n - 1), dst.add(n - 1), 1);
             }
         } else if n <= 32 {
-            let a = src.cast::<W16>().read_unaligned();
-            let b = src.add(n - 16).cast::<W16>().read_unaligned();
-            dst.cast::<W16>().write_unaligned(a);
-            dst.add(n - 16).cast::<W16>().write_unaligned(b);
+            ends::<16>(src, dst, n);
         } else if n <= 64 {
-            let a = src.cast::<W32>().read_unaligned();
-            let b = src.add(n - 32).cast::<W32>().read_unaligned();
-            dst.cast::<W32>().write_unaligned(a);
-            dst.add(n - 32).cast::<W32>().write_unaligned(b);
+            ends::<32>(src, dst, n);
         } else {
             core::ptr::copy_nonoverlapping(src, dst, n);
         }
@@ -158,16 +150,33 @@ unsafe fn exactly_8(p: *mut u8, v: u32) {
 /// The longest `u64` and `i64` in decimal.
 pub(crate) const MAX_DIGITS: usize = 20;
 
+const E8: u64 = 100_000_000;
+
 /// `v` in decimal, up to 20 bytes. Returns the end.
+///
+/// All of it inline. Moving the long numbers out to a call of their own
+/// made every number slower, the short ones too: the call takes the
+/// pointer into the buffer, and the compiler stops keeping the writer in
+/// registers around it.
 #[inline(always)]
 pub(crate) unsafe fn u64_at(p: *mut u8, v: u64) -> *mut u8 {
-    const E8: u64 = 100_000_000;
-    const E16: u64 = E8 * E8;
     // SAFETY: at most 20 bytes.
     unsafe {
         if v < E8 {
             up_to_8(p, v as u32)
-        } else if v < E16 {
+        } else {
+            nine_to_20(p, v)
+        }
+    }
+}
+
+/// 9 to 20 digits of `v >= 100_000_000`. Returns the end.
+#[inline(always)]
+unsafe fn nine_to_20(p: *mut u8, v: u64) -> *mut u8 {
+    const E16: u64 = E8 * E8;
+    // SAFETY: at most 20 bytes.
+    unsafe {
+        if v < E16 {
             let p = up_to_8(p, (v / E8) as u32);
             exactly_8(p, (v % E8) as u32);
             p.add(8)
@@ -210,5 +219,38 @@ pub(crate) unsafe fn padded_at(p: *mut u8, mut v: u64, width: usize) {
         if at == 1 {
             *p = b'0' + (v % 10) as u8;
         }
+    }
+}
+
+/// A number in decimal, in a buffer of its own: for the rare write that
+/// finds no room for the longest number in place. Out of line, so the
+/// writers carry one copy of the digit code and not two.
+pub(crate) struct Digits {
+    buf: [u8; MAX_DIGITS],
+    len: usize,
+}
+
+impl Digits {
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn u64(v: u64) -> Self {
+        let mut buf = [0u8; MAX_DIGITS];
+        // SAFETY: room for the longest number.
+        let len = unsafe { u64_at(buf.as_mut_ptr(), v).offset_from(buf.as_ptr()) as usize };
+        Self { buf, len }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn i64(v: i64) -> Self {
+        let mut buf = [0u8; MAX_DIGITS];
+        // SAFETY: room for the longest number.
+        let len = unsafe { i64_at(buf.as_mut_ptr(), v).offset_from(buf.as_ptr()) as usize };
+        Self { buf, len }
+    }
+
+    #[inline(always)]
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len]
     }
 }

@@ -98,12 +98,7 @@ macro_rules! writer_api {
                         let end = $crate::raw::u64_at(p, v);
                         self.advance(end.offset_from(p) as usize);
                     }
-                    None => {
-                        let mut tmp = [0u8; $crate::raw::MAX_DIGITS];
-                        let end = $crate::raw::u64_at(tmp.as_mut_ptr(), v);
-                        let n = end.offset_from(tmp.as_ptr()) as usize;
-                        self.push_str(core::str::from_utf8_unchecked(&tmp[..n]));
-                    }
+                    None => self.write($crate::raw::Digits::u64(v).as_bytes()),
                 }
             }
         }
@@ -123,12 +118,7 @@ macro_rules! writer_api {
                         let end = $crate::raw::i64_at(p, v);
                         self.advance(end.offset_from(p) as usize);
                     }
-                    None => {
-                        let mut tmp = [0u8; $crate::raw::MAX_DIGITS];
-                        let end = $crate::raw::i64_at(tmp.as_mut_ptr(), v);
-                        let n = end.offset_from(tmp.as_ptr()) as usize;
-                        self.push_str(core::str::from_utf8_unchecked(&tmp[..n]));
-                    }
+                    None => self.write($crate::raw::Digits::i64(v).as_bytes()),
                 }
             }
         }
