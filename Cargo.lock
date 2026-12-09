@@ -322,7 +322,6 @@ dependencies = [
 name = "lake"
 version = "1.0.0"
 dependencies = [
- "allocator-api2 0.2.22",
  "allocator-api2 0.4.0",
  "hashbrown",
 ]
@@ -331,7 +330,6 @@ dependencies = [
 name = "lake_race"
 version = "0.0.0"
 dependencies = [
- "allocator-api2 0.2.22",
  "allocator-api2 0.4.0",
  "blink-alloc",
  "bump-scope",
