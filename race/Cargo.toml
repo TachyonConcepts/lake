@@ -18,7 +18,7 @@ path = "same_results.rs"
 
 [dependencies]
 lake = { path = "..", features = ["allocator-api2"] }
-allocator-api2 = "0.2.22"
+allocator-api2 = "0.4.0"
 # blink-alloc speaks allocator-api2 0.4.
 allocator-api2-04 = { package = "allocator-api2", version = "0.4.0" }
 blink-alloc = "0.4.0"
