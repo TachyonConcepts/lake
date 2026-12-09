@@ -192,6 +192,20 @@ impl<'a, T> Brook<'a, T> {
         }
         let need = self.len.checked_add(additional)?;
         let want = need.max(self.cap * 2).max(FIRST / size);
+        // On top with room for all of it, which is how a brook grows nearly
+        // every time: the room just gets longer, right here, without a call.
+        let at = self.start.as_ptr() as usize;
+        if self.bed.pos() == at + self.cap * size {
+            if let Some(bytes) = want.checked_mul(size) {
+                if bytes <= self.bed.end() - at {
+                    // SAFETY: on top, so everything above is free, and the
+                    // new end is inside the lake.
+                    unsafe { self.bed.set_pos(at + bytes) }
+                    self.cap = want;
+                    return Some(());
+                }
+            }
+        }
         let (to, cap) = widen(
             self.bed,
             self.start.cast(),

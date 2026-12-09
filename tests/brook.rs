@@ -49,7 +49,8 @@ fn values_are_aligned() {
     lake.alloc(1u8);
     let mut b = lake.brook();
     b.push(7u64);
-    assert_eq!(b.as_ptr() as usize % 8, 0);
+    // 8 on most machines, 4 on 32-bit Linux.
+    assert_eq!(b.as_ptr() as usize % align_of::<u64>(), 0);
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     #[repr(align(64))]

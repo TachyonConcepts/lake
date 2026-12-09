@@ -240,13 +240,13 @@ Shared runners are noisy, so trust the order more than the digits.
 
 | | Windows |
 |---|---:|
-| **lake, Brook** | **432** |
-| **sea, Brook** | **434** |
-| **lake**, allocator-api2 `Vec` | **470** |
-| blink-alloc, allocator-api2 `Vec` | 475 |
-| bump-scope, `MutBumpVec` | 1,005 |
-| bumpalo, `Vec` | 1,086 |
-| `Vec`, reused, for scale | 1,000 |
+| **sea, Brook** | **423** |
+| **lake, Brook** | **425** |
+| blink-alloc, allocator-api2 `Vec` | 478 |
+| **lake**, allocator-api2 `Vec` | **480** |
+| bump-scope, `MutBumpVec` | 1,003 |
+| bumpalo, `Vec` | 1,088 |
+| `Vec`, reused, for scale | 1,022 |
 
 **A linked list of 1000 nodes**, built and walked: what a parser does with its tree
 
@@ -343,13 +343,14 @@ and back on every allocation, and a sea was 40% slower than a lake.
 
 **A brook grows in place.** A `Vec` that runs out of room asks for twice
 as much somewhere else and copies itself over. A brook on top of the lake
-moves the lake's position and that is all: no copy. Growing is one
-function, out of line, not generic, that takes everything by value and
-hands the new room back, so the brook never has its address taken and the
-push loop keeps it in registers: a comparison, a store and an add. In a
-sea, a brook that outgrows its chunk moves on to a new one with room for
-twice as much, and `reset` keeps that chunk, so from the second round on
-it does not move at all.
+moves the lake's position and that is all: no copy, and not even a call,
+the few instructions are right there. Moving up, when something else was
+allocated meanwhile, is one function out of line, not generic, that takes
+everything by value and hands the new room back, so the brook never has
+its address taken and the push loop keeps it in registers: a comparison,
+a store and an add. In a sea, a brook that outgrows its chunk moves on to
+a new one with room for twice as much, and `reset` keeps that chunk, so
+from the second round on it does not move at all.
 
 **Nothing is touched in advance.** `Lake::new` takes the memory from the
 system and does not zero it, so a big lake costs nothing until it is used.
