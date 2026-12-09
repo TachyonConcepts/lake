@@ -65,6 +65,22 @@ no copy. If something else is allocated in between, the next write moves
 the droplet up once and goes on from there. It writes strings, bytes and
 integers, and does `fmt::Write` and `io::Write`.
 
+**`Brook<T>`** is values growing at the top of the lake: the items of a
+JSON array, the fields of a line, anything you would push into a `Vec`
+without knowing how many. It takes room ahead of time like a `Vec`, twice
+as much every time it runs out, but while it is on top it grows in place
+and never copies itself. Allocate other things meanwhile and they go above
+its room; the brook moves up only when that room is full. `finish()` gives
+the room it did not use back and hands out `&mut [T]`.
+
+```rust
+let mut fields = lake.brook();
+for field in line.split(',') {
+    fields.push(lake.alloc_str(field.trim()));
+}
+let fields: &mut [&mut str] = fields.finish();
+```
+
 **`SmallLake<N>`** is the same writer over `N` bytes inside its owner, on
 the stack or in a struct. No heap at all.
 
@@ -87,6 +103,17 @@ for request in requests {
     respond(parsed);
     sea.reset(); // after the first big request, one store
 }
+```
+
+**Collections in a lake.** With the `allocator-api2` feature, `&Lake`,
+`&LakeView` and `&Sea` are allocators, so `Vec`, `Box` and hashbrown's
+`HashMap` live in a lake and go away with it in one `reset`, no matter how
+many there were. Growing the last thing in the lake is in place, and
+freeing it gives the memory back.
+
+```rust
+let mut seen = hashbrown::HashMap::new_in(&lake);
+let mut order = allocator_api2::vec::Vec::new_in(&lake);
 ```
 
 **Taking it back.** `reset` empties the lake. `snapshot` and `rewind` go
@@ -137,8 +164,8 @@ the test checks that they all hand out the same values. Everybody starts
 with a megabyte of room and is reset before every round, except the sea,
 which starts with its default 4 KiB and grows to fit: its row is what a sea
 costs once it has grown. typed-arena cannot be reset, so it gets a new
-arena of the right size every round. `Box` and `String` are the heap, for
-scale.
+arena of the right size every round. `Box`, `String` and a reused `Vec`
+are the heap, for scale.
 
 Measured with criterion on an i9-10900KF under Windows 10, pinned to one
 core. Nanoseconds per round, lower is better.
@@ -153,90 +180,111 @@ Shared runners are noisy, so trust the order more than the digits.
 
 | | Windows |
 |---|---:|
-| **sea**, grown to fit | **797** |
-| **lake** | **837** |
-| blink-alloc | 1,141 |
-| bumpalo | 1,154 |
-| bump-scope | 1,196 |
-| typed-arena | 1,254 |
-| Box, the heap, for scale | 63,856 |
+| **sea**, grown to fit | **792** |
+| **lake** | **839** |
+| typed-arena | 1,060 |
+| blink-alloc | 1,157 |
+| bumpalo | 1,184 |
+| bump-scope | 1,213 |
+| Box, the heap, for scale | 64,144 |
 
 **1000 × `u64`**
 
 | | Windows |
 |---|---:|
-| **lake** | **791** |
-| **sea**, grown to fit | **809** |
-| bumpalo | 1,188 |
-| bump-scope | 1,294 |
-| blink-alloc | 1,301 |
-| typed-arena | 1,470 |
-| Box, the heap, for scale | 63,376 |
+| **sea**, grown to fit | **796** |
+| **lake** | **797** |
+| typed-arena | 1,176 |
+| bumpalo | 1,192 |
+| blink-alloc | 1,309 |
+| bump-scope | 1,373 |
+| Box, the heap, for scale | 65,136 |
 
 **1000 × a 24-byte struct**
 
 | | Windows |
 |---|---:|
-| **sea**, grown to fit | **1,022** |
-| **lake** | **1,029** |
-| bumpalo | 1,288 |
-| blink-alloc | 1,380 |
-| bump-scope | 1,407 |
-| typed-arena | 1,652 |
-| Box, the heap, for scale | 63,607 |
+| **sea**, grown to fit | **1,035** |
+| **lake** | **1,039** |
+| bumpalo | 1,338 |
+| bump-scope | 1,396 |
+| blink-alloc | 1,424 |
+| typed-arena | 1,438 |
+| Box, the heap, for scale | 65,767 |
 
 **1000 short strings**, HTTP header names and values
 
 | | Windows |
 |---|---:|
-| **lake** | **1,665** |
-| **sea**, grown to fit | **1,669** |
-| bump-scope | 2,257 |
-| blink-alloc | 2,261 |
-| bumpalo | 2,345 |
-| typed-arena | 11,514 |
-| String, for scale | 67,566 |
+| **sea**, grown to fit | **1,704** |
+| **lake** | **1,719** |
+| bump-scope | 2,247 |
+| bumpalo | 2,344 |
+| blink-alloc | 2,376 |
+| typed-arena | 12,095 |
+| String, for scale | 76,277 |
 
 **1000 slices** of 1 to 16 `u32`
 
 | | Windows |
 |---|---:|
-| **lake** | **2,380** |
-| **sea**, grown to fit | **2,382** |
-| blink-alloc | 2,808 |
-| bump-scope | 2,835 |
-| bumpalo | 2,957 |
-| typed-arena | 8,843 |
-| Box, the heap, for scale | 69,686 |
+| **sea**, grown to fit | **2,504** |
+| **lake** | **2,542** |
+| bumpalo | 2,932 |
+| bump-scope | 2,944 |
+| blink-alloc | 3,059 |
+| typed-arena | 8,874 |
+| Box, the heap, for scale | 67,501 |
+
+**A vector of 1000 `u32`**, pushed one at a time with no size known in advance: the items of a JSON array
+
+| | Windows |
+|---|---:|
+| **lake, Brook** | **432** |
+| **sea, Brook** | **434** |
+| **lake**, allocator-api2 `Vec` | **470** |
+| blink-alloc, allocator-api2 `Vec` | 475 |
+| bump-scope, `MutBumpVec` | 1,005 |
+| bumpalo, `Vec` | 1,086 |
+| `Vec`, reused, for scale | 1,000 |
 
 **A linked list of 1000 nodes**, built and walked: what a parser does with its tree
 
 | | Windows |
 |---|---:|
-| **lake** | **1,590** |
-| **sea**, grown to fit | **1,605** |
-| bumpalo | 2,089 |
-| blink-alloc | 2,137 |
-| bump-scope | 2,166 |
-| typed-arena | 2,362 |
-| Box, the heap, for scale | 53,313 |
+| **lake** | **1,596** |
+| **sea**, grown to fit | **1,616** |
+| bumpalo | 2,105 |
+| blink-alloc | 2,146 |
+| bump-scope | 2,329 |
+| typed-arena | 2,726 |
+| Box, the heap, for scale | 79,754 |
 
 **One HTTP response**, about 130 bytes with a number in the middle
 
 | | Windows |
 |---|---:|
-| **lake, SmallLake** | **5.2** |
-| **sea, Droplet** | **6.1** |
+| **lake, SmallLake** | **5.0** |
+| **sea, Droplet** | **6.2** |
 | **lake, Droplet** | **6.2** |
-| bumpalo | 9.5 |
-| bump-scope | 11.5 |
-| String, reused | 7.4 |
+| bumpalo | 8.9 |
+| bump-scope | 11.3 |
+| String, reused | 7.7 |
 
 In the last table the droplet grows in the lake with nothing to guess.
 bumpalo gets a `String` with room for 256 bytes up front, bump-scope gets
 its `MutBumpString`, which takes the rest of the chunk the way a droplet
 does. `SmallLake` and the reused `String` keep their buffer between rounds
 and allocate nothing at all. Numbers go through itoa for everyone but lake.
+
+In the vector table everybody grows a vector of their own: bumpalo its
+`collections::Vec`, bump-scope its `MutBumpVec`, which takes the whole
+rest of the chunk as its room the way a brook on top does, blink-alloc and
+the lake an allocator-api2 `Vec`. The reused `Vec` allocates nothing at
+all, and is still more than twice as slow: it lives behind a reference and
+grows through a call that takes its address, so the compiler sends its
+length to memory and back on every push. A brook is a local, and keeps it
+in a register.
 
 On slices the copying is most of the work, which is why the gap is
 smallest there. The sea and the lake run the same instructions in all of
@@ -293,6 +341,16 @@ function, even in a branch never taken, and the compiler had to assume
 that anything opaque could change the sea: the position went to memory
 and back on every allocation, and a sea was 40% slower than a lake.
 
+**A brook grows in place.** A `Vec` that runs out of room asks for twice
+as much somewhere else and copies itself over. A brook on top of the lake
+moves the lake's position and that is all: no copy. Growing is one
+function, out of line, not generic, that takes everything by value and
+hands the new room back, so the brook never has its address taken and the
+push loop keeps it in registers: a comparison, a store and an add. In a
+sea, a brook that outgrows its chunk moves on to a new one with room for
+twice as much, and `reset` keeps that chunk, so from the second round on
+it does not move at all.
+
 **Nothing is touched in advance.** `Lake::new` takes the memory from the
 system and does not zero it, so a big lake costs nothing until it is used.
 
@@ -307,9 +365,11 @@ pointers. Every `unsafe` block says why it holds, and CI runs the tests
 under Miri, with strict provenance, under both the stacked and the tree
 borrows rules, and on a big-endian machine.
 
-What reaches the public API is two functions that say `unsafe` on the tin:
-`alloc_unchecked`, for a batch whose room was checked once, and
-`SmallLake::write_unchecked`. Everything else is safe to call.
+What reaches the public API says `unsafe` on the tin: `alloc_unchecked`
+for a batch whose room was checked once, `SmallLake::write_unchecked` and
+`Brook::push_unchecked` likewise, and `set_len` on droplets, small lakes
+and brooks, for filling `spare_capacity_mut` the way you would a `Vec`'s.
+Everything else is safe to call.
 
 ### What was wrong with 0.2
 
@@ -331,8 +391,14 @@ in the [changelog](CHANGELOG.md).
 - `std` (default): `with_lake`, and `io::Write` for the writers.
 - `alloc`: `Lake` and `Sea`, which take their memory from the global
   allocator.
+- `allocator-api2`: `Allocator` from
+  [allocator-api2](https://crates.io/crates/allocator-api2) for `&Lake`,
+  `&LakeView` and `&Sea`, for `Vec`, `Box`, hashbrown's `HashMap` and
+  everything else that takes one.
+- `allocator-api2-04`: the same for allocator-api2 0.4, which blink-alloc
+  speaks. The trait is the same, the crates are not.
 
-Without them the crate is `no_std` and allocates nothing itself:
+Without `std` and `alloc` the crate is `no_std` and allocates nothing itself:
 `LakeView` runs over a buffer you give it, `SmallLake` over its own.
 
 ## Minimum Rust version

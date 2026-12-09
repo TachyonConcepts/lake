@@ -4,6 +4,7 @@ use core::mem::{MaybeUninit, size_of};
 use core::ptr::NonNull;
 
 use crate::bed::{Bed, Full, full};
+use crate::brook::Brook;
 use crate::droplet::Droplet;
 use crate::raw;
 
@@ -491,6 +492,21 @@ macro_rules! lake_api {
             Droplet::new(&self.bed)
         }
 
+        #[doc = concat!("An empty [`Brook`] at the top of the ", $water, ": values pushed into it")]
+        /// grow in place, like a `Vec` that never reallocates.
+        ///
+        /// ```
+        #[doc = $setup]
+        /// let mut ids = water.brook();
+        /// ids.extend([4u32, 8, 15, 16, 23, 42]);
+        /// ids.push(108);
+        /// assert_eq!(ids.finish().iter().sum::<u32>(), 216);
+        /// ```
+        #[inline(always)]
+        pub fn brook<T>(&self) -> Brook<'_, T> {
+            Brook::new(&self.bed)
+        }
+
         #[inline(always)]
         #[track_caller]
         fn place<T>(&self) -> *mut T {
@@ -535,6 +551,15 @@ impl LakeView<'_> {
         "When the lake is full. See [`try_alloc`](Self::try_alloc)."
     );
 }
+
+#[cfg(all(feature = "alloc", feature = "allocator-api2"))]
+crate::allocator::allocator!(allocator_api2, [] Lake);
+#[cfg(feature = "allocator-api2")]
+crate::allocator::allocator!(allocator_api2, ['v] LakeView<'v>);
+#[cfg(all(feature = "alloc", feature = "allocator-api2-04"))]
+crate::allocator::allocator!(allocator_api2_04, [] Lake);
+#[cfg(feature = "allocator-api2-04")]
+crate::allocator::allocator!(allocator_api2_04, ['v] LakeView<'v>);
 
 #[cfg(feature = "alloc")]
 impl core::fmt::Debug for Lake {

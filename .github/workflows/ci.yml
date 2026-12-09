@@ -31,7 +31,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test
+      - run: cargo test --all-features
 
   test-32bit:
     name: test (32-bit Linux)
@@ -46,17 +46,18 @@ jobs:
           targets: i686-unknown-linux-gnu
       - run: sudo apt-get update && sudo apt-get install -y gcc-multilib
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test -p lake --target i686-unknown-linux-gnu
+      - run: cargo test -p lake --all-features --target i686-unknown-linux-gnu
 
   # Without std there is no thread lake and no io::Write; without alloc
-  # there is no Lake either, only LakeView and SmallLake. Both have to
-  # build for a machine with no operating system at all.
+  # there is no Lake either, only LakeView and SmallLake. All of it has to
+  # build for a machine with no operating system at all, the allocators
+  # for views included.
   no-std:
     name: build (no_std, ${{ matrix.features }})
     strategy:
       fail-fast: false
       matrix:
-        features: ["", "alloc"]
+        features: ["", "alloc", "allocator-api2,allocator-api2-04", "alloc,allocator-api2,allocator-api2-04"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +113,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: miri-${{ matrix.target }}-${{ matrix.flags }}
-      - run: cargo miri test -p lake --target ${{ matrix.target }}
+      - run: cargo miri test -p lake --all-features --target ${{ matrix.target }}
         env:
           MIRIFLAGS: ${{ matrix.flags }}
 
@@ -129,7 +130,7 @@ jobs:
         with:
           toolchain: "1.85"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test -p lake
+      - run: cargo test -p lake --all-features
 
   lint:
     name: fmt, clippy, docs
@@ -150,14 +151,14 @@ jobs:
         run: |
           set +e
           status=0
-          for args in "--workspace --all-targets" "-p lake --no-default-features" "-p lake --no-default-features --features alloc"; do
+          for args in "--workspace --all-targets --all-features" "-p lake --no-default-features" "-p lake --no-default-features --features alloc" "-p lake --no-default-features --features allocator-api2"; do
             cargo clippy $args --color never --message-format=short -- -D warnings 2>&1 | tee -a clippy.txt
             [ "${PIPESTATUS[0]}" = 0 ] || status=1
           done
           sed -nE -e 's/^([^ :]+):([0-9]+):([0-9]+): (error|warning): (.*)$/::error file=\1,line=\2,col=\3::\5/p' \
             -e 's/^(error.*)$/::error::\1/p' clippy.txt
           exit $status
-      - run: cargo doc --no-deps -p lake
+      - run: cargo doc --no-deps -p lake --all-features
         env:
           RUSTDOCFLAGS: -D warnings
 
@@ -176,7 +177,7 @@ jobs:
       - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-llvm-cov
-      - run: cargo llvm-cov -p lake --summary-only | tee coverage.txt
+      - run: cargo llvm-cov -p lake --all-features --summary-only | tee coverage.txt
       - name: Write summary
         run: |
           {

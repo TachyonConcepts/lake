@@ -1,5 +1,5 @@
 use core::fmt;
-use core::mem::ManuallyDrop;
+use core::mem::{ManuallyDrop, MaybeUninit};
 use core::ptr::NonNull;
 
 use crate::bed::Bed;
@@ -97,6 +97,52 @@ impl<'a> Droplet<'a> {
     pub fn as_bytes_mut(&mut self) -> &mut [u8] {
         // SAFETY: as in `as_bytes`, and `&mut self` makes it unique.
         unsafe { core::slice::from_raw_parts_mut(self.start.as_ptr(), self.len) }
+    }
+
+    /// Keeps the first `len` bytes and forgets the rest, which go back to
+    /// the lake if nothing was allocated after them. Does nothing if there
+    /// are fewer.
+    #[inline(always)]
+    pub fn truncate(&mut self, len: usize) {
+        if len < self.len {
+            // SAFETY: shorter, so nothing unwritten is kept.
+            unsafe { self.set_len(len) }
+        }
+    }
+
+    /// The room after the bytes, as far as the lake goes, for writing into
+    /// before [`set_len`](Self::set_len). Nothing, when something was
+    /// allocated after the droplet: [`reserve`](Self::reserve) moves it up.
+    #[inline(always)]
+    pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<u8>] {
+        let top = self.top();
+        let room = if self.bed.pos() == top {
+            self.end - top
+        } else {
+            0
+        };
+        // SAFETY: on top, everything up to the end of the lake is free and
+        // nobody else's; otherwise the slice is empty.
+        unsafe { core::slice::from_raw_parts_mut(self.start.as_ptr().add(self.len).cast(), room) }
+    }
+
+    /// Sets the number of bytes.
+    ///
+    /// # Safety
+    ///
+    /// `len` must be at most [`len`](Self::len) plus the length of
+    /// [`spare_capacity_mut`](Self::spare_capacity_mut), and every byte up
+    /// to it written.
+    #[inline(always)]
+    pub unsafe fn set_len(&mut self, len: usize) {
+        // Only a droplet on top has spare room, so a longer one is on top;
+        // a shorter one gives its tail back only if it is.
+        let on_top = len > self.len || self.bed.pos() == self.top();
+        self.len = len;
+        if on_top {
+            // SAFETY: on top, and the caller vouches for the new end.
+            unsafe { self.bed.set_pos(self.top()) }
+        }
     }
 
     /// Forgets everything written. The bytes go back to the lake, if

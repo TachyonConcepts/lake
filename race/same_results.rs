@@ -93,6 +93,20 @@ fn slices() {
 }
 
 #[test]
+fn vectors() {
+    let expected: Vec<u32> = (0..N as u32).collect();
+    let mut got = Vec::new();
+    vector::lake(&mut lake(), |s| got.push(s.to_vec()));
+    vector::lake_vec(&mut lake(), |s| got.push(s.to_vec()));
+    vector::sea(&mut sea(), |s| got.push(s.to_vec()));
+    vector::bumpalo(&mut bumpalo(), |s| got.push(s.to_vec()));
+    vector::bump_scope(&mut bump_scope(), |s| got.push(s.to_vec()));
+    vector::blink(&mut blink(), |s| got.push(s.to_vec()));
+    vector::std(&mut Vec::new(), |s| got.push(s.to_vec()));
+    assert_eq!(got, vec![expected; 7]);
+}
+
+#[test]
 fn lists() {
     let expected = (0..N as u64).sum::<u64>();
     let mut got = Vec::new();

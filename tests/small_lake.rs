@@ -80,3 +80,16 @@ fn zero_sized_small_lake() {
     assert_eq!(out.try_write(b"a"), Err(Full));
     assert!(out.as_bytes().is_empty());
 }
+
+#[test]
+fn writing_into_the_spare_room_like_a_vec() {
+    let mut s = SmallLake::<16>::new();
+    s.push_str("ab");
+    assert_eq!(s.spare_capacity_mut().len(), 14);
+    s.spare_capacity_mut()[0].write(b'c');
+    // SAFETY: one byte written.
+    unsafe { s.set_len(3) };
+    assert_eq!(s.as_bytes(), b"abc");
+    assert_eq!(s.try_reserve(13), Ok(()));
+    assert_eq!(s.try_reserve(14), Err(Full));
+}

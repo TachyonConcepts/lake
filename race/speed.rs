@@ -196,6 +196,66 @@ fn strings_and_slices(c: &mut Criterion) {
     g.finish();
 }
 
+fn vectors(c: &mut Criterion) {
+    let mut g = c.benchmark_group("vector");
+    let mut l = lake();
+    g.bench_function("lake, Brook", |b| {
+        b.iter(|| {
+            vector::lake(&mut l, |x| {
+                black_box(x);
+            })
+        })
+    });
+    g.bench_function("lake, allocator-api2 Vec", |b| {
+        b.iter(|| {
+            vector::lake_vec(&mut l, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut sw = sea();
+    g.bench_function("sea, Brook", |b| {
+        b.iter(|| {
+            vector::sea(&mut sw, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut bump = bumpalo();
+    g.bench_function("bumpalo", |b| {
+        b.iter(|| {
+            vector::bumpalo(&mut bump, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut bs = bump_scope();
+    g.bench_function("bump-scope", |b| {
+        b.iter(|| {
+            vector::bump_scope(&mut bs, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut bl = blink();
+    g.bench_function("blink-alloc", |b| {
+        b.iter(|| {
+            vector::blink(&mut bl, |x| {
+                black_box(x);
+            })
+        })
+    });
+    let mut v = Vec::with_capacity(N);
+    g.bench_function("Vec, reused", |b| {
+        b.iter(|| {
+            vector::std(&mut v, |x| {
+                black_box(x);
+            })
+        })
+    });
+    g.finish();
+}
+
 fn lists(c: &mut Criterion) {
     let mut g = c.benchmark_group("list");
     let mut l = lake();
@@ -313,6 +373,6 @@ criterion_group! {
     config = Criterion::default()
         .warm_up_time(Duration::from_millis(500))
         .measurement_time(Duration::from_secs(2));
-    targets = plain_values, strings_and_slices, lists, responses
+    targets = plain_values, strings_and_slices, vectors, lists, responses
 }
 criterion_main!(race);

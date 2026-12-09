@@ -12,6 +12,9 @@ keywords = ["arena", "bump", "allocator", "memory-pool", "no-std"]
 categories = ["memory-management", "no-std", "data-structures"]
 exclude = [".github/", "assets/"]
 
+[package.metadata.docs.rs]
+all-features = true
+
 [features]
 default = ["std"]
 # The thread's own lake and `std::io::Write`.
@@ -19,8 +22,20 @@ std = ["alloc"]
 # `Lake` itself, which takes its memory from the global allocator. Without
 # it there is `LakeView` over memory of your own, and `SmallLake`.
 alloc = []
+# `Allocator` from allocator-api2 for `&Lake`, `&LakeView` and `&Sea`:
+# `Vec`, `Box` and hashbrown's `HashMap` in a lake.
+allocator-api2 = ["dep:allocator-api2"]
+# The same for allocator-api2 0.4, which blink-alloc uses.
+allocator-api2-04 = ["dep:allocator-api2-04"]
 
 [dependencies]
+allocator-api2 = { version = "0.2.22", default-features = false, optional = true }
+allocator-api2-04 = { package = "allocator-api2", version = "0.4.0", default-features = false, optional = true }
+
+[dev-dependencies]
+allocator-api2 = "0.2.22"
+allocator-api2-04 = { package = "allocator-api2", version = "0.4.0" }
+hashbrown = "0.17.2"
 
 # The race against the other arenas lives in race/, a crate of its own, so
 # that the library's tests build anywhere, Miri included.

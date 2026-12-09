@@ -194,3 +194,51 @@ fn droplets_in_a_view() {
     lake.reset();
     assert!(lake.is_empty());
 }
+
+#[test]
+fn writing_into_the_spare_room_like_a_vec() {
+    let lake = Lake::new(1024);
+    let mut d = lake.droplet();
+    d.push_str("head ");
+    d.reserve(8);
+    let spare = d.spare_capacity_mut();
+    assert!(spare.len() >= 8);
+    for (slot, b) in spare.iter_mut().zip(b"12345678") {
+        slot.write(*b);
+    }
+    // SAFETY: eight bytes written just now.
+    unsafe { d.set_len(d.len() + 8) };
+    assert_eq!(d.as_bytes(), b"head 12345678");
+    assert_eq!(lake.used(), 13);
+
+    // Something allocated after it: no spare room until it moves up.
+    let marker = lake.alloc(7u8);
+    assert!(d.spare_capacity_mut().is_empty());
+    assert_eq!(d.try_reserve(4), Ok(()));
+    assert!(d.spare_capacity_mut().len() >= 4);
+    assert_eq!(d.as_bytes(), b"head 12345678");
+    assert_eq!(*marker, 7);
+
+    d.truncate(4);
+    assert_eq!(d.as_bytes(), b"head");
+    d.truncate(100);
+    assert_eq!(d.len(), 4);
+    assert_eq!(d.try_reserve(usize::MAX), Err(Full));
+}
+
+#[test]
+fn truncate_on_top_gives_the_bytes_back() {
+    let lake = Lake::new(64);
+    let mut d = lake.droplet();
+    d.push_str("0123456789");
+    d.truncate(3);
+    assert_eq!(lake.used(), 3);
+    assert_eq!(d.finish(), b"012");
+}
+
+#[test]
+#[should_panic(expected = "the lake is full")]
+fn reserving_more_than_the_lake_panics() {
+    let lake = Lake::new(16);
+    lake.droplet().reserve(17);
+}

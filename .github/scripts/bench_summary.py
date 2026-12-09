@@ -13,11 +13,12 @@ GROUPS = {
     "struct": "1000 × 24-byte struct",
     "str": "1000 short strings",
     "slice": "1000 slices of 1 to 16 × u32",
+    "vector": "a vector of 1000 × u32, pushed one at a time",
     "list": "a linked list of 1000 nodes, built and walked",
     "response": "one HTTP response",
 }
 # Not arenas: the heap, for scale. They go last whatever their time.
-SCALE = {"Box", "String"}
+SCALE = {"Box", "String", "Vec, reused"}
 
 
 def results():
@@ -48,6 +49,8 @@ def main():
         for ns, name in rows:
             if group == "response" and name == "String":
                 label = "String, reused (for scale)"
+            elif name == "Vec, reused":
+                label = "Vec, reused (for scale)"
             elif name in SCALE:
                 label = f"{name} (the heap, for scale)"
             elif name == "sea":
@@ -55,7 +58,7 @@ def main():
             else:
                 label = name
             ratio = f"{ns / fastest:.2f}x"
-            if name in ("lake", "SmallLake", "sea"):
+            if name.startswith(("lake", "SmallLake", "sea")):
                 print(f"| **{label}** | **{ns:.1f}** | {ratio} |")
             else:
                 print(f"| {label} | {ns:.1f} | {ratio} |")

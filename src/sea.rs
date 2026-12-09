@@ -4,6 +4,7 @@ use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
 use crate::bed::{Bed, Full, Shore, Tide};
+use crate::brook::Brook;
 use crate::droplet::Droplet;
 use crate::lake::{LakeView, Snapshot, lake_api};
 use crate::raw;
@@ -239,6 +240,11 @@ impl Sea {
         unsafe { self.bed.shore().unwrap_unchecked() }
     }
 }
+
+#[cfg(feature = "allocator-api2")]
+crate::allocator::allocator!(allocator_api2, [] Sea);
+#[cfg(feature = "allocator-api2-04")]
+crate::allocator::allocator!(allocator_api2_04, [] Sea);
 
 impl Default for Sea {
     fn default() -> Self {

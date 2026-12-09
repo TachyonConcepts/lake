@@ -11,6 +11,33 @@
 
 macro_rules! writer_api {
     () => {
+        /// Makes sure `additional` more bytes fit at the end, for
+        /// [`spare_capacity_mut`](Self::spare_capacity_mut). A droplet
+        /// that is not on top moves up first.
+        ///
+        /// # Panics
+        ///
+        /// When there is no room for them.
+        #[inline(always)]
+        #[track_caller]
+        pub fn reserve(&mut self, additional: usize) {
+            if self.try_reserve(additional).is_err() {
+                $crate::bed::full(additional, self.remaining());
+            }
+        }
+
+        /// [`reserve`](Self::reserve) that returns
+        /// [`Full`](crate::Full) instead of panicking.
+        #[inline(always)]
+        pub fn try_reserve(&mut self, additional: usize) -> Result<(), $crate::Full> {
+            // SAFETY: nothing is written, so there is nothing to advance
+            // over; the room is only looked at.
+            match unsafe { self.spare(additional) } {
+                Some(_) => Ok(()),
+                None => Err($crate::Full),
+            }
+        }
+
         /// Appends one byte.
         ///
         /// # Panics

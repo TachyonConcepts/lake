@@ -19,6 +19,21 @@ Rewritten from scratch; the API is different.
   capacity to guess and no copy. It moves up once if something else is
   allocated meanwhile, and gives its bytes back when dropped on top. Writes
   strings, bytes and integers, and implements `fmt::Write` and `io::Write`.
+- `Brook<T>`: values growing at the top of the lake, a `Vec` that never
+  reallocates. It takes room ahead of time, twice as much every time it
+  runs out, and grows in place while it is on top, so it never copies
+  itself; other allocations go above its room meanwhile. `finish` gives
+  the unused room back and hands out `&mut [T]`. `push`, `extend`,
+  `extend_from_slice`, `pop`, `truncate`, `reserve`, `spare_capacity_mut`
+  and `set_len`, as on a `Vec`.
+- Droplets and small lakes have `reserve`, `try_reserve`,
+  `spare_capacity_mut`, `set_len` and `truncate` too, for code that writes
+  into the room itself, a JSON writer say.
+- `allocator-api2` feature: `Allocator` for `&Lake`, `&LakeView` and
+  `&Sea`, so that `Vec`, `Box` and hashbrown's `HashMap` live in a lake and
+  go away with it in one `reset`. Growing the last allocation is in place,
+  freeing it gives the memory back. `allocator-api2-04` does the same for
+  allocator-api2 0.4.
 - `SmallLake<N>`: the same writer over a buffer inside its owner.
 - `LakeView` runs over memory you give it, a buffer on the stack or a piece
   of a lake from `split`. Everything a `Lake` does, a view does too.
@@ -36,10 +51,11 @@ Rewritten from scratch; the API is different.
 - `no_std`: without the `std` feature there is no thread lake and no
   `io::Write`; without `alloc` there is no `Lake` and no `Sea`, but
   `LakeView` and `SmallLake` still work.
-- 1.2 to 1.5 times as fast as the fastest of bumpalo, bump-scope and
-  blink-alloc on every job in the race, and 1.5 times as fast as bumpalo at
-  building an HTTP response (1.8 with `SmallLake`). A `Sea` keeps the same
-  pace once it has grown.
+- 1.1 to 1.5 times as fast as the fastest of bumpalo, bump-scope and
+  blink-alloc on every job in the race, and 1.4 times as fast as bumpalo at
+  building an HTTP response (1.8 with `SmallLake`). A brook pushes 2.5
+  times as fast as bumpalo's `Vec`. A `Sea` keeps the same pace once it has
+  grown.
 - MSRV is 1.85.
 
 Fixed, from 0.2:

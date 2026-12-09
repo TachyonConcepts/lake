@@ -74,6 +74,24 @@ impl<const N: usize> SmallLake<N> {
         self.len = self.len.min(len);
     }
 
+    /// The room after the bytes, for writing into before
+    /// [`set_len`](Self::set_len).
+    #[inline(always)]
+    pub fn spare_capacity_mut(&mut self) -> &mut [MaybeUninit<u8>] {
+        &mut self.buf[self.len..]
+    }
+
+    /// Sets the number of bytes.
+    ///
+    /// # Safety
+    ///
+    /// `len` must be at most `N`, and every byte up to it written.
+    #[inline(always)]
+    pub unsafe fn set_len(&mut self, len: usize) {
+        debug_assert!(len <= N, "set_len past the end");
+        self.len = len;
+    }
+
     /// The bytes written.
     #[inline(always)]
     pub fn as_bytes(&self) -> &[u8] {

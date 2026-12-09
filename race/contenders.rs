@@ -16,7 +16,7 @@
 use std::hint::black_box;
 
 use blink_alloc::{Blink, BlinkAlloc};
-use bump_scope::MutBumpString;
+use bump_scope::{MutBumpString, MutBumpVec};
 use lake::{Lake, Sea, SmallLake};
 use typed_arena::Arena;
 
@@ -420,6 +420,92 @@ pub mod list {
 }
 
 /// One HTTP response, built and handed over: the job lake was made for.
+/// A vector of numbers, pushed one at a time with no size known in
+/// advance: what a parser does with the items of a list. Everybody grows
+/// it the way their vector grows.
+pub mod vector {
+    use super::*;
+
+    #[inline(always)]
+    fn value(i: usize) -> u32 {
+        black_box(i as u32)
+    }
+
+    #[inline]
+    pub fn lake(lake: &mut Lake, mut see: impl FnMut(&[u32])) {
+        lake.reset();
+        let mut v = lake.brook();
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(v.finish());
+    }
+
+    /// allocator-api2's `Vec` in a lake.
+    #[inline]
+    pub fn lake_vec(lake: &mut Lake, mut see: impl FnMut(&[u32])) {
+        lake.reset();
+        let mut v = allocator_api2::vec::Vec::new_in(&*lake);
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(&v);
+    }
+
+    #[inline]
+    pub fn sea(sea: &mut Sea, mut see: impl FnMut(&[u32])) {
+        sea.reset();
+        let mut v = sea.brook();
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(v.finish());
+    }
+
+    #[inline]
+    pub fn bumpalo(bump: &mut Bump, mut see: impl FnMut(&[u32])) {
+        bump.reset();
+        let mut v = bumpalo::collections::Vec::new_in(bump);
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(v.into_bump_slice());
+    }
+
+    /// The whole rest of the chunk is its room, as a brook's on top is.
+    #[inline]
+    pub fn bump_scope(bump: &mut BumpScope, mut see: impl FnMut(&[u32])) {
+        bump.reset();
+        let mut v = MutBumpVec::new_in(&mut *bump);
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(v.into_slice());
+    }
+
+    /// allocator-api2's `Vec` in blink-alloc.
+    #[inline]
+    pub fn blink(blink: &mut Blink, mut see: impl FnMut(&[u32])) {
+        blink.reset();
+        let mut v = allocator_api2_04::vec::Vec::new_in(blink.allocator());
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(&v);
+    }
+
+    /// A `Vec` that keeps its buffer between rounds and allocates
+    /// nothing: the heap at its best, for scale.
+    #[inline]
+    pub fn std(v: &mut Vec<u32>, mut see: impl FnMut(&[u32])) {
+        v.clear();
+        for i in 0..N {
+            v.push(value(i));
+        }
+        see(v);
+    }
+}
+
 pub mod response {
     use super::*;
 
