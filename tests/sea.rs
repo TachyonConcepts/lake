@@ -1,4 +1,5 @@
 use core::alloc::Layout;
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use lake::{Full, Sea};
@@ -32,7 +33,9 @@ fn every_kind_of_allocation_grows() {
     let a = sea.alloc_str("the first chunk holds nothing at all");
     let b = sea.alloc_slice_copy(&[7u32; 300]);
     let c = sea.alloc_slice_fill_with(500, |i| i as u16);
-    let d = sea.alloc_slice_clone(&[String::from("x"), String::from("y")]);
+    // Cloned, not copied, and nothing on the heap: a sea runs no
+    // destructors, and a `String` here would leak.
+    let d = sea.alloc_slice_clone(&[Cow::Borrowed("x"), Cow::Borrowed("y")]);
     let e = sea.alloc_with(|| [9u8; 5000]);
     let f = sea.alloc_layout(Layout::from_size_align(10_000, 4096).unwrap());
     let g = sea.alloc_uninit::<[u64; 100]>();
@@ -363,4 +366,35 @@ fn nothing_lands_on_anything_else() {
         }
         assert!(d.as_bytes().iter().all(|&b| b == d_tag));
     }
+}
+
+#[test]
+fn a_spare_too_small_goes_back() {
+    let mut sea = Sea::new();
+    let first = sea.capacity();
+    let mark = sea.snapshot();
+    for i in 0..2000u64 {
+        sea.alloc(i);
+    }
+    // Back to the first chunk; the biggest of the newer ones is kept aside.
+    sea.rewind(mark);
+    assert_eq!(sea.capacity(), first);
+    // Then more than that spare holds: it goes back, a new chunk comes in.
+    let n = if cfg!(miri) { 40_000 } else { 100_000 };
+    let big = sea.alloc_slice_fill_with(n, |i| i as u8);
+    assert_eq!(big[n - 1], (n - 1) as u8);
+    assert!(sea.capacity() >= first + n);
+}
+
+#[test]
+#[should_panic(expected = "is too big")]
+fn a_sea_too_big_to_start_with_panics() {
+    Sea::with_capacity(usize::MAX);
+}
+
+#[test]
+fn a_default_sea_is_a_new_one() {
+    let sea = Sea::default();
+    assert!(sea.is_empty());
+    assert_eq!(sea.capacity(), Sea::new().capacity());
 }

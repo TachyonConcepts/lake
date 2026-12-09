@@ -358,10 +358,14 @@ fn a_view_over_the_stack() {
     let mut view = LakeView::new(&mut buf);
     let p = view.alloc((1.5f64, -2.0f64));
     assert_eq!(*p, (1.5, -2.0));
+    // A byte array can sit anywhere, so the floats may have needed some
+    // padding first: 16 bytes and up to 7 more.
+    let used = view.used();
+    assert!((16..24).contains(&used), "{used}");
     let mark = view.snapshot();
     view.alloc_slice_copy(&[1u8; 50]);
     view.rewind(mark);
-    assert_eq!(view.used(), 16);
+    assert_eq!(view.used(), used);
     let mut d = view.droplet();
     d.push_str("on the stack");
     assert_eq!(d.finish(), b"on the stack");
