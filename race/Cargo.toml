@@ -18,11 +18,11 @@ path = "same_results.rs"
 
 [dependencies]
 lake = { path = "..", features = ["allocator-api2"] }
-allocator-api2 = "0.2.22"
+allocator-api2 = "0.4.0"
 # blink-alloc speaks allocator-api2 0.4.
 allocator-api2-04 = { package = "allocator-api2", version = "0.4.0" }
 blink-alloc = "0.4.0"
-bump-scope = "2.4.1"
+bump-scope = "3.0.0"
 bumpalo = { version = "3.20.4", features = ["collections"] }
 itoa = "1.0.19"
 typed-arena = "2.0.2"

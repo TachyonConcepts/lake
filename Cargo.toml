@@ -29,11 +29,11 @@ allocator-api2 = ["dep:allocator-api2"]
 allocator-api2-04 = ["dep:allocator-api2-04"]
 
 [dependencies]
-allocator-api2 = { version = "0.2.22", default-features = false, optional = true }
+allocator-api2 = { version = "0.4.0", default-features = false, optional = true }
 allocator-api2-04 = { package = "allocator-api2", version = "0.4.0", default-features = false, optional = true }
 
 [dev-dependencies]
-allocator-api2 = "0.2.22"
+allocator-api2 = "0.4.0"
 allocator-api2-04 = { package = "allocator-api2", version = "0.4.0" }
 hashbrown = "0.17.2"
 
